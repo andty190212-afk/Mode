@@ -277,9 +277,73 @@ function dayList(w, st, now) {
   }
 }
 
+// Компактный вид для экрана блокировки (виджеты под часами / внизу)
+function buildAccessory(family, st) {
+  const w = new ListWidget();
+  w.setPadding(0, 0, 0, 0);
+  const W = Color.white();
+  const D = new Color("#FFFFFF", 0.7);
+  const nextStr = (l, withDay) =&gt;
+    l ? `→ ${withDay ? DAY_SHORT[l.start.getDay()] + " " : ""}${l.subject} ${t(l.start)}${l.room ? " · " + l.room : ""}` : "→ это последний урок";
+
+  if (family === "accessoryInline") {
+    let s;
+    if (st.kind === "lesson") s = `${st.cur.subject} до ${t(st.cur.end)}`;
+    else if (st.kind === "break" || st.kind === "before") s = `${st.next.subject} в ${t(st.next.start)}`;
+    else s = st.next ? `${DAY_SHORT[st.next.start.getDay()]}: ${st.next.subject} ${t(st.next.start)}` : "Уроков нет";
+    txt(w, s, 12, W);
+    return w;
+  }
+
+  if (family === "accessoryCircular") {
+    w.addAccessoryWidgetBackground = true;
+    const c = w.addStack();
+    c.layoutVertically();
+    const top = c.addStack(); top.addSpacer();
+    const bot = c.addStack(); bot.addSpacer();
+    if (st.kind === "lesson") {
+      txt(top, `${st.cur.n} ур`, 15, W, true);
+      txt(bot, t(st.cur.end), 11, D);
+    } else if (st.kind === "break" || st.kind === "before") {
+      txt(top, "↗", 15, W, true);
+      txt(bot, t(st.next.start), 11, D);
+    } else {
+      txt(top, "—", 15, W, true);
+      txt(bot, "отдых", 10, D);
+    }
+    top.addSpacer(); bot.addSpacer();
+    return w;
+  }
+
+  // accessoryRectangular — 3 строки
+  if (st.kind === "lesson") {
+    txt(w, `${st.cur.n}. ${st.cur.subject}`, 14, W, true);
+    txt(w, `${range(st.cur)} · ${st.cur.room || "спортзал"}`, 12, D);
+    txt(w, nextStr(st.next, false), 12, D);
+  } else if (st.kind === "break") {
+    txt(w, st.next.n === 5 ? "Большая перемена" : "Перемена", 14, W, true);
+    timer(w, st.until, 12, W, "звонок через ");
+    txt(w, nextStr(st.next, false), 12, D);
+  } else if (st.kind === "before") {
+    txt(w, `Уроки с ${t(st.next.start)}`, 14, W, true);
+    txt(w, `1. ${st.next.subject}`, 12, D);
+    txt(w, `${range(st.next)} · ${st.next.room || "спортзал"}`, 12, D);
+  } else {
+    txt(w, st.kind === "done" ? "Уроки закончились" : "Выходной", 14, W, true);
+    txt(w, nextStr(st.next, true), 12, D);
+  }
+  return w;
+}
+
 function build(family) {
   const now = new Date();
   const st = getState(now);
+  if (family &amp;&amp; family.startsWith("accessory")) {
+    const a = buildAccessory(family, st);
+    const r = st.until || new Date(now.getTime() + 60 * 60 * 1000);
+    a.refreshAfterDate = new Date(r.getTime() + 5 * 1000);
+    return a;
+  }
   const w = new ListWidget();
   const g = new LinearGradient();
   g.colors = [C.bg1, C.bg2];
