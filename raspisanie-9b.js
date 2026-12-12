@@ -69,6 +69,17 @@ const BELLS = [
   ["13:10", "13:50"],
 ];
 
+// Суббота: перемены по 5 минут, большая перемена 20 минут после 4 урока
+const SAT_BELLS = [
+  ["8:00", "8:40"],
+  ["8:45", "9:25"],
+  ["9:30", "10:10"],
+  ["10:15", "10:55"],
+  ["11:15", "11:55"], // после большой перемены 10:55–11:15
+  ["12:00", "12:40"],
+  ["12:45", "13:25"],
+];
+
 const DAY_NAMES = ["Воскресенье", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"];
 const DAY_SHORT = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
 
@@ -94,12 +105,13 @@ function at(base, hm) {
 
 function lessonsFor(date) {
   const list = SCHEDULE[date.getDay()] || [];
+  const bells = date.getDay() === 6 ? SAT_BELLS : BELLS;
   return list.map(([subject, room], i) => ({
     n: i + 1,
     subject,
     room,
-    start: at(date, BELLS[i][0]),
-    end: at(date, BELLS[i][1]),
+    start: at(date, bells[i][0]),
+    end: at(date, bells[i][1]),
   }));
 }
 
