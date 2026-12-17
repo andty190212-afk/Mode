@@ -237,13 +237,17 @@ local function buildTunnelProps(a, b)
 	return right
 end
 
+function Mountain.RadiusFor(n)
+	return math.min(MC.BaseRadius + (n - 1) * MC.RadiusGrowth, MC.MaxRadius)
+end
+
 function Mountain.Generate(onProgress)
 	Mountain.Phase = "Growing"
 	Mountain.Number += 1
 	local n = Mountain.Number
 	local biome = Config.BiomeFor(n)
 	Mountain.Biome = biome
-	local R = math.min(MC.BaseRadius + (n - 1) * MC.RadiusGrowth, MC.MaxRadius)
+	local R = Mountain.RadiusFor(n)
 	local H = R * MC.HeightRatio
 	Mountain.R, Mountain.H = R, H
 	local rng = Random.new()
@@ -384,8 +388,13 @@ function Mountain.UpdateAttributes()
 	workspace:SetAttribute("Phase", Mountain.Phase)
 end
 
+-- сколько камней нужно перенести на стройку, чтобы снять щит
+function Mountain.MoveGoalStones()
+	return math.max(Mountain.TotalVoxels * MC.StonesPerVoxel * Config.MoveGoalFor(Mountain.Number), 1)
+end
+
 function Mountain.MoveProgress()
-	return math.clamp(Mountain.Delivered / (Mountain.TotalVoxels * MC.StonesPerVoxel * MC.MoveGoal), 0, 1)
+	return math.clamp(Mountain.Delivered / Mountain.MoveGoalStones(), 0, 1)
 end
 
 ----------------------------------------------------------------------
@@ -398,7 +407,8 @@ function Mountain.InDigZone(p)
 end
 
 -- Возвращает: камни, ценность (до множителей), доминирующий материал
-function Mountain.Dig(center, radius, power)
+-- who: игрок, чей удар (или робот которого) копает; нужен для находок камешков
+function Mountain.Dig(center, radius, power, who)
 	if Mountain.Phase ~= "Mining" then return 0, 0, nil end
 	local r = radius + 2
 	local region = Region3.new(center - Vector3.one * (r + 2), center + Vector3.one * (r + 2)):ExpandToGrid(VOX)
@@ -451,7 +461,11 @@ function Mountain.Dig(center, radius, power)
 		if amt > bestAmt then best, bestAmt = name, amt end
 	end
 	local spv = MC.StonesPerVoxel
-	return total * spv, value * spv, best
+	if Mountain.OnDig then
+		local ok, err = pcall(Mountain.OnDig, center, radius, who)
+		if not ok then warn("[OnDig]", err) end
+	end
+	return total * spv, value * spv * (MC.CoinPerStone or 1), best
 end
 
 function Mountain.NodesInRadius(center, radius)

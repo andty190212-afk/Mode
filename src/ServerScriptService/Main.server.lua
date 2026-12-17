@@ -11,6 +11,13 @@ local Mountain = require(Modules:WaitForChild("Mountain"))
 local Loot = require(Modules:WaitForChild("Loot"))
 local World = require(Modules:WaitForChild("World"))
 local Events = require(Modules:WaitForChild("Events"))
+local Conveyor = require(Modules:WaitForChild("Conveyor"))
+local Robots = require(Modules:WaitForChild("Robots"))
+local Pebbles = require(Modules:WaitForChild("Pebbles"))
+local Monetization = require(Modules:WaitForChild("Monetization"))
+local Admin = require(Modules:WaitForChild("Admin"))
+local Quests = require(Modules:WaitForChild("Quests"))
+local Chests = require(Modules:WaitForChild("Chests"))
 local MC = Config.Mountain
 
 ----------------------------------------------------------------------
@@ -34,6 +41,11 @@ local SoldRE = R("RemoteEvent", "Sold")
 local BuyRF = R("RemoteFunction", "Buy")
 local RebirthRF = R("RemoteFunction", "Rebirth")
 local GiftRF = R("RemoteFunction", "Gift")
+local BuildRF = R("RemoteFunction", "Build")
+local ConveyorRE = R("RemoteEvent", "Conveyor")
+local RobotRE = R("RemoteEvent", "Robot")
+local RobuxRF = R("RemoteFunction", "Robux")
+local AdminRF = R("RemoteFunction", "Admin")
 remotes.Parent = ReplicatedStorage
 
 local function notify(player, kind, ...) NotifyRE:FireClient(player, kind, ...) end
@@ -53,19 +65,32 @@ local function checkShield()
 	end
 end
 
-local function sell(player, remote)
-	local s = PD.Get(player)
-	if not s or s.BagCount <= 0 then return end
-	local stones, value = PD.EmptyBag(player)
-	local coins = math.floor(value * PD.Multiplier(player))
+-- камни дошли до переработчика (руками, автопродажей или по конвейеру)
+local function deliver(player, stones, value, mult)
+	local coins = math.floor(value * PD.Multiplier(player) * (mult or 1))
 	PD.AddCoins(player, coins)
 	if Mountain.Phase == "Mining" then
 		Mountain.Delivered += stones
 		contrib[player] = (contrib[player] or 0) + stones
 		checkShield()
 	end
-	SoldRE:FireAllClients(player.UserId, stones, coins, remote == true)
 	attrDirty = true
+	return coins
+end
+
+local function sell(player, remote)
+	local s = PD.Get(player)
+	if not s or s.BagCount <= 0 then return end
+	local stones, value = PD.EmptyBag(player)
+	local coins = deliver(player, stones, value, 1)
+	SoldRE:FireAllClients(player.UserId, stones, coins, remote == true)
+	Quests.Add(player, "sells", 1)
+end
+
+local function conveyorDeliver(player, stones, value, mult)
+	local coins = deliver(player, stones, value, mult)
+	ConveyorRE:FireAllClients("sold", player.UserId, stones, coins)
+	Quests.Add(player, "belt", stones)
 end
 
 local lastFull = {}
@@ -81,20 +106,62 @@ local function onFull(player)
 end
 
 Loot.Init(PD, CollectedRE, PetFetchRE, onFull)
-PD.Init(function(_, char) Loot.SetCharacterGroup(char) end)
 
 ----------------------------------------------------------------------
 -- Руды, артефакты, Сердце
 ----------------------------------------------------------------------
-local function damageNode(player, model, dmg, hitPos)
-	if not model.Parent then return end
+-- tier: уровень инструмента (у роботов — эквивалент). Твёрдую руду слабым не расколоть.
+local clangT = {}
+local function nodeName(model)
+	local chest = model:GetAttribute("Chest")
+	if chest then return Config.Chests[chest] and Config.Chests[chest].Name or "Сундук" end
+	return model:GetAttribute("Ore") or model:GetAttribute("Name") or "?"
+end
+local function damageNode(player, model, dmg, hitPos, tier, silent)
+	if not model.Parent then return false end
+	local oreName = model:GetAttribute("Ore")
+	local need = model:GetAttribute("MinTier") or (oreName and Config.Ores[oreName] and Config.Ores[oreName].MinTier) or 1
+	if (tier or 1) < need then
+		if silent then return false end -- роботы и задевание по площади: молча
+		FXRE:FireAllClients("nodeclang", model, hitPos or model:GetPivot().Position, player.UserId)
+		if os.clock() - (clangT[player] or 0) > 1.2 then
+			clangT[player] = os.clock()
+			notify(player, "tooHard", nodeName(model), need)
+		end
+		return false
+	end
+	-- жука ловят только прямым ударом (не роботы и не задевание по площади)
+	if silent and model:GetAttribute("Critter") then return false end
 	local maxHp = model:GetAttribute("MaxHP") or 1
 	local hp = (model:GetAttribute("HP") or 1) - dmg
 	local pos = model:GetPivot().Position
 	if hp > 0 then
 		model:SetAttribute("HP", hp)
 		FXRE:FireAllClients("nodehit", model, hitPos or pos, hp / maxHp, player.UserId)
-		return
+		return false
+	end
+	local chest = model:GetAttribute("Chest")
+	local critter = model:GetAttribute("Critter")
+	if chest then
+		model:Destroy()
+		Chests.Open(player, chest, pos)
+		return true
+	elseif critter then
+		model:Destroy()
+		FXRE:FireAllClients("beetleBreak", pos, player.UserId)
+		-- 60% сразу, 40% — золотые самородки, которые высыпаются из жука
+		local reward = math.floor(PD.ProgressBase(player) * 0.35)
+		PD.AddCoins(player, math.floor(reward * 0.6))
+		local gold = Config.Ores["Золото"]
+		local each = reward * 0.4 / 6
+		for _ = 1, 6 do
+			if not Loot.Spawn(pos, Vector3.new(0, 1, 0), 1, each, nil, { gem = "Золото", color = gold.Color, material = gold.Material, pieces = 1, size = 1 }) then
+				Loot.Direct(player, pos, 1, each, nil, "Золото")
+			end
+		end
+		notify(player, "beetle", reward)
+		announce("🪲 " .. player.DisplayName .. " поймал(а) Золотого жука! +" .. Config.Format(reward) .. " 🪙", Color3.fromRGB(255, 210, 60))
+		return true
 	end
 	FXRE:FireAllClients("nodebreak", model, pos, player.UserId)
 	local ore = model:GetAttribute("Ore")
@@ -103,6 +170,7 @@ local function damageNode(player, model, dmg, hitPos)
 	model:Destroy()
 	local wv = PD.WorldValue()
 	if ore then
+		Quests.Add(player, "ores", 1)
 		local def = Config.Ores[ore]
 		for _ = 1, def.Gems do
 			local ok = Loot.Spawn(pos, Vector3.zero, 1, def.Value * wv, nil, { gem = ore, color = def.Color, material = def.Material, pieces = 1, size = 1 })
@@ -128,6 +196,7 @@ local function damageNode(player, model, dmg, hitPos)
 			PD.Refresh(player)
 		end
 	end
+	return true
 end
 
 local finale -- forward
@@ -140,6 +209,7 @@ local function hitHeart(player, dmg, pos)
 	end
 	Mountain.HeartHP = math.max(Mountain.HeartHP - dmg, 0)
 	contrib[player] = (contrib[player] or 0) + dmg * 0.1
+	Quests.Add(player, "heart", dmg)
 	FXRE:FireAllClients("heartHit", pos, Mountain.HeartHP / Mountain.HeartMaxHP, player.UserId)
 	attrDirty = true
 	if Mountain.HeartHP <= 0 then task.spawn(finale) end
@@ -149,6 +219,7 @@ end
 -- Копание
 ----------------------------------------------------------------------
 local lastDig, combo, comboT = {}, {}, {}
+local eventCredit = {} -- player -> номер события, за которое уже засчитано участие
 
 DigRE.OnServerEvent:Connect(function(player, target, hitPos)
 	local s = PD.Get(player)
@@ -187,11 +258,19 @@ DigRE.OnServerEvent:Connect(function(player, target, hitPos)
 	local mult = 1 + math.min(c, Config.Combo.Max) * Config.Combo.BonusPerHit
 
 	SwingRE:FireAllClients(player.UserId, s.ToolTier, hitPos)
+	if Events.Active() and eventCredit[player] ~= Events.Id then
+		eventCredit[player] = Events.Id
+		Quests.Add(player, "events", 1)
+	end
 
 	local function apply()
 		if Mountain.Phase ~= "Mining" or not PD.Get(player) then return end
 		if kind == "terrain" or kind == "weak" then
 			local radius, power = tool.DigRadius, tool.Power * mult
+			if workspace:GetAttribute("PowerRush") then
+				radius *= 1.35
+				power *= 2
+			end
 			local crit = false
 			if kind == "weak" and obj and obj.Parent then
 				radius += 6
@@ -199,8 +278,9 @@ DigRE.OnServerEvent:Connect(function(player, target, hitPos)
 				obj:Destroy()
 				crit = true
 				notify(player, "crit")
+				Quests.Add(player, "weak", 1)
 			end
-			local stones, value, mat = Mountain.Dig(hitPos, radius, power)
+			local stones, value, mat = Mountain.Dig(hitPos, radius, power, player)
 			local col = Loot.StoneLook(mat)
 			FXRE:FireAllClients(crit and "crit" or "dig", hitPos, radius, col, player.UserId, s.ToolTier, stones)
 			if stones > 0 then
@@ -209,6 +289,7 @@ DigRE.OnServerEvent:Connect(function(player, target, hitPos)
 				local push = root and (root.Position - hitPos) * Vector3.new(1, 0, 1) or Vector3.zero
 				push = push.Magnitude > 0.1 and push.Unit or Vector3.zero
 				if crit then stones *= 1.5 value *= 1.5 end
+				Quests.Add(player, "stones", stones)
 				if tool.Direct then
 					Loot.Direct(player, hitPos, stones, value, mat)
 				elseif not Loot.Spawn(hitPos + push * 1.5 + Vector3.new(0, 1, 0), push, stones, value, mat) then
@@ -217,12 +298,12 @@ DigRE.OnServerEvent:Connect(function(player, target, hitPos)
 			end
 			if radius >= 5 then
 				for _, m in ipairs(Mountain.NodesInRadius(hitPos, radius)) do
-					damageNode(player, m, tool.NodeDamage * mult * 0.5, nil)
+					damageNode(player, m, tool.NodeDamage * mult * 0.5, nil, s.ToolTier, true)
 				end
 			end
 			attrDirty = true
 		elseif kind == "node" then
-			damageNode(player, obj, tool.NodeDamage * mult, hitPos)
+			damageNode(player, obj, tool.NodeDamage * mult, hitPos, s.ToolTier)
 		elseif kind == "heart" then
 			hitHeart(player, tool.NodeDamage * mult, hitPos)
 		end
@@ -238,6 +319,7 @@ finale = function()
 	Mountain.Phase = "Finale"
 	Mountain.UpdateAttributes()
 	local n = Mountain.Number
+	Pebbles.Clear()
 	FXRE:FireAllClients("heartBreak", Mountain.HeartPos)
 	if Mountain.Heart then Mountain.Heart:Destroy() Mountain.Heart = nil end
 	announce("💥 СЕРДЦЕ РАЗБИТО! ГОРА №" .. n .. " ПЕРЕЕХАЛА!", Color3.fromRGB(255, 120, 160))
@@ -257,7 +339,8 @@ finale = function()
 		local s = PD.Get(plr)
 		if s then
 			local share = totalContrib > 0 and (contrib[plr] or 0) / totalContrib or 0
-			local reward = math.floor((MC.CompletionReward * n + share * MC.CompletionReward * n * 10) * PD.Multiplier(plr))
+			local base = Config.CompletionRewardFor(n)
+			local reward = math.floor(base * (0.3 + 0.7 * share) * PD.Multiplier(plr))
 			PD.AddCoins(plr, reward)
 			s.Mountains += 1
 			plr:SetAttribute("Mountains", s.Mountains)
@@ -278,14 +361,17 @@ finale = function()
 	local nextBiome = Config.BiomeFor(n + 1)
 	World.ApplyBiome(nextBiome)
 	announce("🏔 Растёт гора №" .. (n + 1) .. ": " .. nextBiome.Name .. "!", Color3.fromRGB(140, 255, 160))
+	Conveyor.ClearZone(Mountain.RadiusFor(n + 1))
 	Mountain.Generate(function(t) FXRE:FireAllClients("growStep", t, MC.Center) end)
+	Pebbles.Setup()
+	Chests.Setup()
 	attrDirty = true
 end
 
 ----------------------------------------------------------------------
 -- Магазин, перерождение, подарок
 ----------------------------------------------------------------------
-BuyRF.OnServerInvoke = function(player, category)
+BuyRF.OnServerInvoke = function(player, category, arg)
 	local s = PD.Get(player)
 	if not s then return false, "Нет данных" end
 	local price, apply
@@ -313,6 +399,28 @@ BuyRF.OnServerInvoke = function(player, category)
 		if not nxt then return false, "Максимум!" end
 		price = nxt.Price
 		apply = function() s.HelperTier += 1 end
+	elseif category == "Robot" then
+		local tier = tonumber(arg)
+		local def = tier and Config.Robots[tier]
+		if not def then return false, "?" end
+		local ok, msg = Robots.CanBuy(player, tier)
+		if not ok then return false, msg end
+		price = def.Price
+		apply = function() Robots.Add(player, tier) end
+	elseif category == "Detector" then
+		local nxt = Config.Detector[s.DetectorLevel + 1]
+		if not nxt then return false, "Максимум!" end
+		price = nxt.Price
+		apply = function() s.DetectorLevel += 1 end
+	elseif category == "Scanner" then
+		local nxt = Config.Scanner[s.ScannerLevel + 1]
+		if not nxt then return false, "Максимум!" end
+		price = nxt.Price
+		apply = function() s.ScannerLevel += 1 end
+	elseif category == "BeltSpeed" then
+		if s.BeltSpeed >= Config.Belt.MaxSpeedLevel then return false, "Максимум!" end
+		price = Config.BeltSpeedPrice(s.BeltSpeed)
+		apply = function() s.BeltSpeed += 1 end
 	else
 		return false, "?"
 	end
@@ -320,7 +428,17 @@ BuyRF.OnServerInvoke = function(player, category)
 	s.Coins -= price
 	apply()
 	PD.Refresh(player)
+	if category == "BeltSpeed" then Conveyor.RefreshPaths(player) end
 	return true, "Куплено!"
+end
+
+BuildRF.OnServerInvoke = function(player, action, kind, i, j, dir)
+	local ok, res, msg = pcall(Conveyor.Handle, player, action, kind, i, j, dir)
+	if not ok then
+		warn("[Build]", res)
+		return false, "Ошибка"
+	end
+	return res, msg
 end
 
 RebirthRF.OnServerInvoke = function(player)
@@ -330,6 +448,10 @@ RebirthRF.OnServerInvoke = function(player)
 	if s.Coins < cost then return false, "Нужно " .. Config.Format(cost) .. " 🪙" end
 	s.Rebirths += 1
 	s.Coins, s.ToolTier, s.BagTier, s.MagnetLevel, s.SpeedLevel, s.HelperTier, s.BagCount, s.BagValue = 0, 1, 1, 1, 0, 0, 0, 0
+	-- роботы и скорость ленты сбрасываются; сами конвейеры, искатель, сканер и рекорды остаются
+	s.Robots, s.BeltSpeed = "", 0
+	Robots.Rebuild(player)
+	Conveyor.RefreshPaths(player)
 	PD.UpdateTool(player)
 	PD.Refresh(player)
 	announce("🔁 " .. player.DisplayName .. " переродился(лась)! Перерождений: " .. s.Rebirths, Color3.fromRGB(200, 150, 255))
@@ -411,8 +533,66 @@ task.spawn(function()
 	end
 end)
 
+-- конвейеры, роботы, камешек
+Conveyor.Init({ PD = PD, Mountain = Mountain, deliver = conveyorDeliver, remote = ConveyorRE, notify = notify })
+Robots.Init({ PD = PD, Mountain = Mountain, Loot = Loot, Conveyor = Conveyor, damageNode = damageNode, remote = RobotRE })
+Pebbles.Init({
+	PD = PD, Mountain = Mountain, FX = FXRE, notify = notify, announce = announce,
+	onFake = function(player) Quests.Add(player, "fakes", 1) end,
+	onDelivered = function(player)
+		if Mountain.Phase ~= "Mining" then return end
+		local boost = Mountain.MoveGoalStones() * Config.Pebble.ProgressBoost
+		Mountain.Delivered += boost
+		contrib[player] = (contrib[player] or 0) + boost * 0.5
+		checkShield()
+		attrDirty = true
+	end,
+})
+Mountain.OnDig = Pebbles.OnDig
+
+-- донат
+Monetization.Init({
+	PD = PD, Robots = Robots, Mountain = Mountain, Loot = Loot, Events = Events, Pebbles = Pebbles,
+	damageNode = damageNode, updateTitle = Pebbles.UpdateTitle, notify = notify, announce = announce, FX = FXRE,
+})
+RobuxRF.OnServerInvoke = function(player, action, kind, key)
+	if action == "prompt" and type(kind) == "string" and type(key) == "string" then
+		return Monetization.Prompt(player, kind, key)
+	elseif action == "preview" then
+		return Monetization.Preview(player)
+	end
+	return false, "?"
+end
+
+-- задания дня и сундуки
+Quests.Init({ PD = PD, notify = notify, announce = announce })
+Chests.Init({ PD = PD, Mountain = Mountain, Pebbles = Pebbles, Quests = Quests, FX = FXRE, notify = notify, announce = announce })
+
+PD.Init(function(player, char)
+	Loot.SetCharacterGroup(char)
+	Pebbles.OnCharacter(player, char)
+end, function(player)
+	Conveyor.Restore(player)
+	Robots.Rebuild(player)
+	Quests.Ensure(player)
+end, function(player)
+	Pebbles.RemovePlayer(player)
+	Conveyor.RemovePlayer(player)
+	Robots.RemovePlayer(player)
+end)
+
+-- админ-панель
+Admin.Init({
+	PD = PD, Robots = Robots, Mountain = Mountain, Events = Events, Pebbles = Pebbles, Monetization = Monetization, Conveyor = Conveyor,
+	Quests = Quests, Chests = Chests, checkShield = checkShield, finale = function() finale() end, notify = notify, announce = announce, FX = FXRE,
+})
+AdminRF.OnServerInvoke = function(player, action, target, arg)
+	if type(action) ~= "string" then return false, "?" end
+	return Admin.Handle(player, action, target, arg)
+end
+
 -- события
-Events.Init({ Mountain = Mountain, Loot = Loot, FX = FXRE, announce = announce, placeOre = Mountain.PlaceOre })
+Events.Init({ Mountain = Mountain, Loot = Loot, FX = FXRE, announce = announce, placeOre = Mountain.PlaceOre, Chests = Chests })
 task.spawn(function()
 	while true do
 		task.wait(Config.Events.Interval)
@@ -433,6 +613,7 @@ end)
 
 Players.PlayerRemoving:Connect(function(p)
 	lastDig[p], combo[p], comboT[p], lastFull[p] = nil, nil, nil, nil
+	clangT[p], eventCredit[p] = nil, nil
 end)
 
 ----------------------------------------------------------------------
@@ -440,7 +621,11 @@ end)
 ----------------------------------------------------------------------
 workspace:SetAttribute("EventMultiplier", 1)
 World.Build()
+Pebbles.BuildHall()
+Pebbles.RefreshBoards()
 World.ApplyBiome(Config.BiomeFor(1))
 Mountain.Generate(function(t) FXRE:FireAllClients("growStep", t, MC.Center) end)
+Pebbles.Setup()
+Chests.Setup()
 attrDirty = true
 print("[MoveTheMountain] Гора готова. Вокселей:", math.floor(Mountain.TotalVoxels))

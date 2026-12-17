@@ -5,6 +5,7 @@ local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Debris = game:GetService("Debris")
+local MarketplaceService = game:GetService("MarketplaceService")
 local Config = require(ReplicatedStorage:WaitForChild("GameConfig"))
 
 local UI = {}
@@ -72,6 +73,9 @@ local function pop(obj, from)
 	sc.Scale = from or 0.6
 	TweenService:Create(sc, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 end
+
+-- общий набор для других клиентских модулей (стройка, искатель)
+UI.Kit = { new = new, corner = corner, stroke = stroke, grad = grad, text = text, panel = panel, button = button, pop = pop, HEAD = HEAD, BODY = BODY, GOLD = GOLD }
 
 ----------------------------------------------------------------------
 local gui, root
@@ -143,20 +147,23 @@ end
 ----------------------------------------------------------------------
 local sideButtons = {}
 local function buildSide()
-	local col = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Size = UDim2.fromOffset(84, 420), Position = UDim2.new(1, -10, 0.5, 0), BackgroundTransparency = 1, Parent = root }, {
-		new("UIListLayout", { Padding = UDim.new(0, 8), HorizontalAlignment = Enum.HorizontalAlignment.Center, VerticalAlignment = Enum.VerticalAlignment.Center }),
+	local col = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Size = UDim2.fromOffset(84, 580), Position = UDim2.new(1, -10, 0.5, 20), BackgroundTransparency = 1, Parent = root }, {
+		new("UIListLayout", { Padding = UDim.new(0, 5), HorizontalAlignment = Enum.HorizontalAlignment.Center, VerticalAlignment = Enum.VerticalAlignment.Center }),
 	})
 	local defs = {
 		{ "Shop", "🛒", "Магазин", C(255, 205, 70), C(230, 130, 20) },
 		{ "Rebirth", "🔁", "Рождение", C(195, 140, 255), C(120, 60, 220) },
 		{ "Collection", "📖", "Находки", C(120, 210, 255), C(40, 120, 220) },
+		{ "Quests", "📜", "Задания", C(255, 225, 150), C(200, 140, 50) },
 		{ "Gift", "🎁", "Подарок", C(255, 130, 160), C(210, 50, 90) },
 		{ "Scanner", "📡", "Сканер [E]", C(130, 255, 200), C(30, 160, 120) },
+		{ "Detector", "🔎", "Искатель [Q]", C(255, 235, 140), C(220, 160, 30) },
+		{ "Build", "🏗", "Стройка [C]", C(255, 170, 90), C(200, 90, 30) },
 	}
 	for _, d in ipairs(defs) do
-		local b = button({ Size = UDim2.fromOffset(76, 72), Text = "", Parent = col }, d[4], d[5])
-		text({ Size = UDim2.new(1, 0, 0, 40), Position = UDim2.fromOffset(0, 4), Text = d[2], TextSize = 32, Parent = b })
-		local cap = text({ Size = UDim2.new(1, -4, 0, 20), Position = UDim2.new(0, 2, 1, -24), Text = d[3], TextScaled = true, Font = BODY, Parent = b }, { new("UITextSizeConstraint", { MaxTextSize = 13 }) })
+		local b = button({ Size = UDim2.fromOffset(76, 63), Text = "", Parent = col }, d[4], d[5])
+		text({ Size = UDim2.new(1, 0, 0, 34), Position = UDim2.fromOffset(0, 3), Text = d[2], TextSize = 28, Parent = b })
+		local cap = text({ Size = UDim2.new(1, -4, 0, 18), Position = UDim2.new(0, 2, 1, -22), Text = d[3], TextScaled = true, Font = BODY, Parent = b }, { new("UITextSizeConstraint", { MaxTextSize = 13 }) })
 		sideButtons[d[1]] = { button = b, caption = cap, label = d[3] }
 	end
 end
@@ -189,13 +196,42 @@ local function toggle(name)
 	end
 end
 UI.Toggle = toggle
+UI.Window = window
+function UI.CloseWindows()
+	for _, w in pairs(windows) do w.Visible = false end
+end
 
 -- Магазин
 local shopTab = "Tool"
 local shopList
 local TABS = {
 	{ "Tool", "⛏ Инструменты" }, { "Bag", "🎒 Вместимость" }, { "Magnet", "🧲 Магнит" }, { "Speed", "👟 Скорость" }, { "Helper", "🐹 Помощники" },
+	{ "Robot", "🤖 Роботы" }, { "Detector", "🔎 Приборы" }, { "Belt", "🏭 Конвейер" }, { "Robux", "💎 Донат" },
 }
+-- витрина доната: монеты в паках (с сервера) и настоящие цены Roblox
+local robuxPreview, robuxPrice = {}, {}
+local function fetchRobux()
+	if remotes and remotes.Robux then
+		local ok, res = pcall(function() return remotes.Robux:InvokeServer("preview") end)
+		if ok and type(res) == "table" then robuxPreview = res end
+	end
+	local function price(id, infoType)
+		if id == 0 or robuxPrice[id] then return end
+		local ok, info = pcall(function() return MarketplaceService:GetProductInfoAsync(id, infoType) end)
+		if ok and type(info) == "table" and info.PriceInRobux then robuxPrice[id] = info.PriceInRobux end
+	end
+	for _, p in ipairs(Config.PassInfo) do price(Config.GamePasses[p.Key] or 0, Enum.InfoType.GamePass) end
+	for _, d in ipairs(Config.Products) do price(d.Id, Enum.InfoType.Product) end
+end
+local function robotList()
+	local out = {}
+	for t in string.gmatch(player:GetAttribute("Robots") or "", "%d+") do
+		local n = tonumber(t)
+		if n and Config.Robots[n] then table.insert(out, n) end
+	end
+	return out
+end
+UI.RobotList = robotList
 local tabButtons = {}
 
 local function shopRows()
@@ -233,6 +269,84 @@ local function shopRows()
 				stats = string.format("Носит %d камней за %.1f с · радиус %d", h.Carry, h.Interval, h.Range), desc = "Летает по склону и приносит тебе камни",
 				owned = i <= attr("HelperTier"), next = i == attr("HelperTier") + 1 })
 		end
+	elseif shopTab == "Robot" then
+		local list = robotList()
+		local have, weakest = {}, math.huge
+		for _, t in ipairs(list) do
+			have[t] = (have[t] or 0) + 1
+			weakest = math.min(weakest, t)
+		end
+		local slots = player:GetAttribute("RobotSlots") or Config.RobotSlots
+		local full = #list >= slots
+		for i, r in ipairs(Config.Robots) do
+			local can = not full or i > weakest
+			table.insert(rows, { i = i, n = #Config.Robots, name = r.Icon .. " " .. r.Name .. ((have[i] or 0) > 0 and ("  ×" .. have[i]) or ""), price = r.Price,
+				stats = string.format("Воронка %.1f · %.1f уд/с · кузов %s · руды %s", r.DigRadius, 1 / r.Interval, fmt(r.Carry), fmt(r.NodeDamage)),
+				desc = (full and can) and ("⇄ Заменит самого слабого робота. " .. r.Desc) or r.Desc,
+				owned = false, next = can, arg = i, label = (full and can) and ("⇄ $ " .. fmt(r.Price)) or nil,
+				lockText = full and "Флот полон" or nil })
+		end
+		table.insert(rows, 1, { info = string.format("🤖 Роботов: %d / %d. Сами копают гору и несут камни в твою ВОРОНКУ (стройка — C). Без воронки камни летят тебе в рюкзак.", #list, slots) })
+	elseif shopTab == "Detector" then
+		-- сканер недр (E)
+		local sl = math.max(attr("ScannerLevel"), 1)
+		table.insert(rows, { info = "📡 СКАНЕР НЕДР (E) — показывает руды внутри горы. Старый щуп почти ничего не видит: улучши, чтобы знать, что и где копать." })
+		for i, d in ipairs(Config.Scanner) do
+			local feats = {}
+			table.insert(feats, "радиус " .. d.Radius)
+			table.insert(feats, "до " .. d.Max .. " меток")
+			table.insert(feats, "раз в " .. d.Cooldown .. " с")
+			if d.Names then table.insert(feats, "названия") end
+			if d.Highlight then table.insert(feats, "подсветка") end
+			if d.Heart then table.insert(feats, "Сердце и находки") end
+			if d.Value then table.insert(feats, "цена") end
+			table.insert(rows, { i = i, n = #Config.Scanner, name = "📡 " .. d.Name, price = d.Price, cat = "Scanner",
+				stats = table.concat(feats, " · "), desc = d.Desc, owned = i <= sl, next = i == sl + 1 })
+		end
+		-- камнеискатель (Q)
+		local lvl = math.max(attr("DetectorLevel"), 1)
+		table.insert(rows, { info = "🔎 КАМНЕИСКАТЕЛЬ (Q). В каждой горе спрятан ТОТ САМЫЙ КАМЕШЕК и куча подделок. Найди, откопай и отнеси в ЗАЛ СЛАВЫ: огромная награда и гора сдвинется на 25%!" })
+		for i, d in ipairs(Config.Detector) do
+			table.insert(rows, { i = i, n = #Config.Detector, name = "🔎 " .. d.Name, price = d.Price, cat = "Detector",
+				stats = "Дальность сигнала: " .. d.Range .. " studs" .. (d.Arrow and " · стрелка" or "") .. (d.Filter and " · фильтр подделок" or ""),
+				desc = d.Desc, owned = i <= lvl, next = i == lvl + 1 })
+		end
+	elseif shopTab == "Robux" then
+		table.insert(rows, { info = "💎 Поддержи игру и получи бонусы! Пропуски — навсегда, паки — сколько угодно раз. Паки монет растут вместе с твоим прогрессом." })
+		for _, p in ipairs(Config.PassInfo) do
+			local id = Config.GamePasses[p.Key] or 0
+			table.insert(rows, { robux = { kind = "pass", key = p.Key }, name = p.Icon .. " " .. p.Name, desc = p.Desc,
+				stats = "Пропуск навсегда", rprice = robuxPrice[id] or p.Price, ready = id ~= 0, owned = player:GetAttribute("Pass_" .. p.Key) == true })
+		end
+		local boostLeft = attr("BoostUntil") - os.time()
+		for _, d in ipairs(Config.Products) do
+			local stats
+			if d.Kind == "coins" then
+				stats = robuxPreview[d.Key] and ("+" .. fmt(robuxPreview[d.Key]) .. " 🪙 прямо сейчас") or "Монеты"
+			elseif d.Kind == "boost" then
+				stats = boostLeft > 0 and ("⚡ активно ещё " .. math.ceil(boostLeft / 60) .. " мин") or ("x2 на " .. d.Minutes .. " мин")
+			elseif d.Kind == "nuke" then
+				stats = "Воронка радиусом " .. d.Radius
+			elseif d.Kind == "pebble" then
+				stats = "Камешек сейчас: " .. ((workspace:GetAttribute("PebbleState") == "hidden") and "спрятан 👀" or "не в горе (дадим монетами)")
+			else
+				stats = "Можно покупать много раз"
+			end
+			table.insert(rows, { robux = { kind = "product", key = d.Key }, name = d.Icon .. " " .. d.Name .. (d.Best and "  ⭐ ВЫГОДНО" or ""), desc = d.Desc,
+				stats = stats, rprice = robuxPrice[d.Id] or d.Price, ready = d.Id ~= 0 })
+		end
+	elseif shopTab == "Belt" then
+		local bl = attr("BeltSpeed")
+		for i = 1, Config.Belt.MaxSpeedLevel do
+			if i >= bl - 1 and i <= bl + 3 then
+				table.insert(rows, { i = i, n = Config.Belt.MaxSpeedLevel, name = "🏭 Мотор ленты ур. " .. i, price = Config.BeltSpeedPrice(i - 1), cat = "BeltSpeed",
+					stats = "Скорость ленты: " .. Config.BeltSpeed(i) .. " studs/с (сейчас " .. Config.BeltSpeed(bl) .. ")", desc = "Все твои конвейеры везут камни быстрее",
+					owned = i <= bl, next = i == bl + 1 })
+			end
+		end
+		local lines = {}
+		for _, d in ipairs(Config.Belt.Pieces) do table.insert(lines, d.Icon .. " " .. d.Name .. " $" .. fmt(d.Price)) end
+		table.insert(rows, 1, { info = "🏗 Детали ставятся в режиме СТРОЙКА (кнопка C): " .. table.concat(lines, " · ") .. ". Снос возвращает 100%.", action = "Открыть стройку" })
 	end
 	return rows
 end
@@ -247,6 +361,37 @@ local function rebuildShop()
 	end
 	local coins = attr("Coins")
 	for idx, r in ipairs(shopRows()) do
+		if r.info then
+			local row = new("Frame", { Size = UDim2.new(1, -10, 0, r.action and 92 or 64), BackgroundColor3 = C(48, 66, 60), LayoutOrder = idx, Parent = shopList }, { corner(12), stroke(C(120, 220, 170), 1) })
+			text({ Size = UDim2.new(1, -24, 0, 56), Position = UDim2.fromOffset(12, 4), Text = r.info, TextSize = 14, Font = BODY, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, Parent = row })
+			if r.action then
+				local b = button({ Size = UDim2.fromOffset(190, 28), Position = UDim2.new(0, 12, 1, -34), Text = r.action, TextSize = 16, Parent = row }, C(255, 170, 90), C(200, 90, 30))
+				b.MouseButton1Click:Connect(function()
+					for _, w in pairs(windows) do w.Visible = false end
+					if UI.OnAction then UI.OnAction(r.action) end
+				end)
+			end
+			continue
+		end
+		if r.robux then
+			local row = new("Frame", { Size = UDim2.new(1, -10, 0, 78), BackgroundColor3 = C(64, 52, 92), LayoutOrder = idx, Parent = shopList }, { corner(12), stroke(r.owned and C(120, 230, 120) or GOLD, 2), grad(C(255, 255, 255), C(200, 190, 230), 90) })
+			text({ Size = UDim2.new(1, -170, 0, 26), Position = UDim2.fromOffset(14, 6), Text = r.name, TextSize = 21, TextXAlignment = Enum.TextXAlignment.Left, Parent = row })
+			text({ Size = UDim2.new(1, -170, 0, 18), Position = UDim2.fromOffset(14, 32), Text = r.stats, TextSize = 13, Font = BODY, TextColor3 = C(255, 225, 140), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = row })
+			text({ Size = UDim2.new(1, -170, 0, 18), Position = UDim2.fromOffset(14, 52), Text = r.desc or "", TextSize = 12, Font = BODY, TextColor3 = C(210, 200, 235), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextStrokeTransparency = 1, Parent = row })
+			if r.owned then
+				text({ Size = UDim2.fromOffset(130, 40), Position = UDim2.new(1, -142, 0.5, -20), Text = "✔ ЕСТЬ", TextSize = 20, TextColor3 = C(120, 230, 120), Parent = row })
+			else
+				local b = button({ Size = UDim2.fromOffset(136, 46), Position = UDim2.new(1, -146, 0.5, -23), Text = r.ready and ("R$ " .. fmt(r.rprice)) or ("Скоро · R$ " .. fmt(r.rprice)), TextSize = r.ready and 21 or 15, Parent = row },
+					r.ready and C(120, 235, 110) or C(130, 125, 150), r.ready and C(30, 150, 60) or C(80, 76, 100))
+				b.MouseButton1Click:Connect(function()
+					Sound.Play("Click")
+					local ok, msg = false, "Нет связи с сервером"
+					if remotes.Robux then ok, msg = remotes.Robux:InvokeServer("prompt", r.robux.kind, r.robux.key) end
+					if not ok then UI.Popup(msg, C(255, 200, 140), 22) end
+				end)
+			end
+			continue
+		end
 		local row = new("Frame", { Size = UDim2.new(1, -10, 0, 78), BackgroundColor3 = r.next and C(58, 62, 84) or C(40, 42, 56), LayoutOrder = idx, Parent = shopList }, { corner(12), stroke(r.next and GOLD or C(20, 20, 28), r.next and 2 or 1) })
 		local badge = tierBadge(row, r.i, r.n, 48)
 		badge.Position = UDim2.fromOffset(10, 15)
@@ -257,10 +402,10 @@ local function rebuildShop()
 			text({ Size = UDim2.fromOffset(120, 40), Position = UDim2.new(1, -132, 0.5, -20), Text = "✔ ЕСТЬ", TextSize = 20, TextColor3 = C(120, 230, 120), Parent = row })
 		elseif r.next then
 			local can = coins >= r.price
-			local b = button({ Size = UDim2.fromOffset(128, 46), Position = UDim2.new(1, -138, 0.5, -23), Text = "$ " .. fmt(r.price), TextSize = 20, Parent = row },
+			local b = button({ Size = UDim2.fromOffset(128, 46), Position = UDim2.new(1, -138, 0.5, -23), Text = r.label or ("$ " .. fmt(r.price)), TextSize = 20, Parent = row },
 				can and C(120, 235, 110) or C(120, 120, 130), can and C(40, 160, 60) or C(70, 70, 80))
 			b.MouseButton1Click:Connect(function()
-				local ok, msg = remotes.Buy:InvokeServer(shopTab)
+				local ok, msg = remotes.Buy:InvokeServer(r.cat or shopTab, r.arg)
 				if ok then
 					Sound.Play("Sell", 1.3)
 					UI.Popup("✔ " .. msg, C(140, 255, 140))
@@ -270,24 +415,39 @@ local function rebuildShop()
 				end
 			end)
 		else
-			text({ Size = UDim2.fromOffset(120, 40), Position = UDim2.new(1, -132, 0.5, -20), Text = "🔒 $ " .. fmt(r.price), TextSize = 17, TextColor3 = C(150, 150, 165), Parent = row })
+			text({ Size = UDim2.fromOffset(120, 40), Position = UDim2.new(1, -132, 0.5, -20), Text = r.lockText or ("🔒 $ " .. fmt(r.price)), TextSize = 17, TextColor3 = C(150, 150, 165), Parent = row })
 		end
 	end
 end
 UI.RebuildShop = rebuildShop
+function UI.OpenShopTab(tab)
+	shopTab = tab
+	if not windows.Shop.Visible then toggle("Shop") end
+	rebuildShop()
+end
 
 local function buildShop()
-	local f = window("Shop", 760, 470, "🛒 МАГАЗИН ГОРНЯКА")
-	local tabs = new("Frame", { Size = UDim2.fromOffset(170, 400), Position = UDim2.fromOffset(14, 58), BackgroundTransparency = 1, Parent = f }, {
-		new("UIListLayout", { Padding = UDim.new(0, 8) }),
+	local f = window("Shop", 780, 480, "🛒 МАГАЗИН ГОРНЯКА")
+	local tabs = new("Frame", { Size = UDim2.fromOffset(170, 410), Position = UDim2.fromOffset(14, 56), BackgroundTransparency = 1, Parent = f }, {
+		new("UIListLayout", { Padding = UDim.new(0, 6) }),
 	})
 	for i, t in ipairs(TABS) do
-		local b = button({ Size = UDim2.new(1, 0, 0, 52), Text = t[2], TextSize = 17, LayoutOrder = i, Parent = tabs }, C(90, 95, 130), C(55, 58, 85))
+		local b = button({ Size = UDim2.new(1, 0, 0, 38), Text = t[2], TextSize = 16, LayoutOrder = i, Parent = tabs }, C(90, 95, 130), C(55, 58, 85))
 		b.MouseButton1Click:Connect(function()
 			Sound.Play("Click")
 			shopTab = t[1]
 			rebuildShop()
+			if shopTab == "Robux" then
+				task.spawn(function()
+					fetchRobux()
+					if shopTab == "Robux" then rebuildShop() end
+				end)
+			end
 		end)
+		if t[1] == "Robux" then
+			local g = b:FindFirstChildOfClass("UIGradient")
+			if g then g.Color = ColorSequence.new(C(255, 220, 90), C(220, 120, 30)) end
+		end
 		tabButtons[t[1]] = b
 	end
 	shopList = new("ScrollingFrame", { Size = UDim2.new(1, -206, 1, -72), Position = UDim2.fromOffset(194, 60), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 6, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Parent = f }, {
@@ -466,16 +626,26 @@ function UI.Podium(top, n, biomeName)
 	end)
 end
 
-function UI.NodeHP(model, ratio)
+-- lockText: «🔒 Кирка» — руда слишком твёрдая для текущего инструмента
+function UI.NodeHP(model, ratio, lockText)
 	if not model or not model.Parent or not model.PrimaryPart then return end
 	local bb = model:FindFirstChild("HPBar")
 	if not bb then
-		bb = new("BillboardGui", { Name = "HPBar", Size = UDim2.fromOffset(110, 14), StudsOffset = Vector3.new(0, 4, 0), AlwaysOnTop = true, Adornee = model.PrimaryPart, Parent = model })
-		local back = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = C(20, 20, 25), Parent = bb }, { corner(6), stroke(C(0, 0, 0), 1) })
+		bb = new("BillboardGui", { Name = "HPBar", Size = UDim2.fromOffset(130, 38), StudsOffset = Vector3.new(0, 4.6, 0), AlwaysOnTop = true, Adornee = model.PrimaryPart, Parent = model })
+		local back = new("Frame", { Name = "Back", Size = UDim2.new(1, -20, 0, 14), Position = UDim2.new(0.5, 0, 1, 0), AnchorPoint = Vector2.new(0.5, 1), BackgroundColor3 = C(20, 20, 25), Parent = bb }, { corner(6), stroke(C(0, 0, 0), 1) })
 		new("Frame", { Name = "Fill", Size = UDim2.fromScale(1, 1), BackgroundColor3 = C(255, 255, 255), Parent = back }, { corner(6), grad(C(255, 230, 120), C(230, 140, 30)) })
+		new("TextLabel", { Name = "Lock", Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, Font = Enum.Font.GothamBlack, TextSize = 15, TextColor3 = C(255, 200, 130), TextStrokeTransparency = 0.3, Text = "", Visible = false, Parent = bb })
 	end
 	local fill = bb:FindFirstChild("Fill", true)
 	if fill then TweenService:Create(fill, TweenInfo.new(0.15), { Size = UDim2.fromScale(math.clamp(ratio, 0, 1), 1) }):Play() end
+	local lock = bb:FindFirstChild("Lock")
+	if lock then
+		lock.Visible = lockText ~= nil
+		if lockText then
+			lock.Text = lockText
+			UI.Kit.pop(lock, 1.25)
+		end
+	end
 	bb:SetAttribute("T", os.clock())
 	task.delay(2.5, function()
 		if bb.Parent and os.clock() - (bb:GetAttribute("T") or 0) >= 2.4 then bb:Destroy() end
@@ -487,14 +657,19 @@ end
 ----------------------------------------------------------------------
 local displayed = 0
 local hintStep = 1
-UI.Flags = { dug = false, scanned = false }
+local hintShown = 0
+UI.Flags = { dug = false, scanned = false, detector = false }
 local HINTS = {
 	{ "⛏ Зажми ЛКМ (или палец) на горе — копай!", function() return UI.Flags.dug end },
 	{ "🪨 Камни вылетают из воронки. Подойди — магнит сам их соберёт", function() return attr("TotalStones") > 0 end },
 	{ "⚙ Неси камни в ПЕРЕРАБОТЧИК (столб света) — из них строится новая гора", function() return attr("Coins") > 0 end },
 	{ "🛒 Открой МАГАЗИН и купи Чайную ложку", function() return attr("ToolTier") >= 2 end },
 	{ "📡 Нажми E — сканер покажет руды и находки внутри горы", function() return UI.Flags.scanned end },
-	{ "✨ Бей по светящимся ТРЕЩИНАМ на склоне — это РАСКОЛ (огромная воронка)", function() return attr("BestCombo") >= 10 or attr("Coins") > 3000 end },
+	{ "📡 Сканер пока слабый. Магазин → 🔎 Приборы → ЭХОЛОТ: начнёт называть руды", function() return attr("ScannerLevel") >= 2 end, 30 },
+	{ "✨ Бей по светящимся ТРЕЩИНАМ на склоне — это РАСКОЛ (огромная воронка)", function() return attr("BestCombo") >= 10 or attr("Coins") > 3000 end, 40 },
+	{ "🔎 В горе спрятан ТОТ САМЫЙ КАМЕШЕК! Нажми Q — Камнеискатель пищит тем чаще, чем ближе", function() return UI.Flags.detector or attr("PebblesFound") > 0 end, 45 },
+	{ "🏗 Нажми C — СТРОЙКА: поставь воронку у горы и ленту до переработчика. Камни поедут сами!", function() return attr("PieceCount") > 0 end, 50 },
+	{ "🤖 В магазине есть РОБОТЫ — они копают сами и носят камни в твою воронку", function() return (player:GetAttribute("Robots") or "") ~= "" end, 40 },
 }
 
 local function refresh()
@@ -502,7 +677,9 @@ local function refresh()
 	local bag = Config.Bags[math.max(attr("BagTier"), 1)]
 	local mag = Config.Magnet[math.max(attr("MagnetLevel"), 1)]
 	local mult = player:GetAttribute("Multiplier") or 1
-	hud.mult.Text = string.format("🔁 %d   ✖ монеты x%.1f   🏔 %d", attr("Rebirths"), mult, attr("Mountains"))
+	local boost = attr("BoostUntil") > os.time() and "   ⚡x2" or ""
+	local vip = player:GetAttribute("Pass_VIP") and "   👑" or ""
+	hud.mult.Text = string.format("🔁 %d   ✖ монеты x%.1f   🏔 %d", attr("Rebirths"), mult, attr("Mountains")) .. boost .. vip
 	hud.info.Text = "⛏ " .. tool.Name .. "   🧲 " .. mag.Radius
 	hud.bagIcon.Text = BAG_ICON[bag.Kind] or "🎒"
 	local cap = player:GetAttribute("Capacity") or bag.Capacity
@@ -515,7 +692,7 @@ local function refresh()
 	hud.full.Visible = ratio >= 1
 	local cost = Config.RebirthCost(attr("Rebirths"))
 	if rbText then
-		rbText.Text = "Сбрасывает монеты, инструменты, вместимость, магнит, скорость и помощников.\n\nНавсегда: +" .. math.floor(Config.Rebirth.BonusPer * 100) .. "% к монетам за каждое перерождение.\n\nЦена: $" .. fmt(cost) .. "   (у тебя $" .. fmt(attr("Coins")) .. ")"
+		rbText.Text = "Сбрасывает монеты, инструменты, вместимость, магнит, скорость, помощников, роботов и мотор ленты. Конвейеры, приборы (сканер и Камнеискатель) и рекорды остаются.\n\nНавсегда: +" .. math.floor(Config.Rebirth.BonusPer * 100) .. "% к монетам за каждое перерождение.\n\nЦена: $" .. fmt(cost) .. "   (у тебя $" .. fmt(attr("Coins")) .. ")"
 	end
 	if windows.Shop and windows.Shop.Visible then rebuildShop() end
 end
@@ -579,9 +756,15 @@ function UI.Init(sound, rem)
 		end
 	end)
 	UI.ScannerButton = sideButtons.Scanner
+	UI.SideButtons = sideButtons
+	UI.Root = root
+	UI.HUD = hud
 
-	for _, n in ipairs({ "Coins", "Capacity", "BagCount", "BagTier", "ToolTier", "MagnetLevel", "SpeedLevel", "HelperTier", "Rebirths", "Multiplier", "Mountains" }) do
+	for _, n in ipairs({ "Coins", "Capacity", "BagCount", "BagTier", "ToolTier", "MagnetLevel", "SpeedLevel", "HelperTier", "Rebirths", "Multiplier", "Mountains", "Robots", "DetectorLevel", "ScannerLevel", "BeltSpeed", "BoostUntil", "RobotSlots" }) do
 		player:GetAttributeChangedSignal(n):Connect(refresh)
+	end
+	for key in pairs(Config.GamePasses) do
+		player:GetAttributeChangedSignal("Pass_" .. key):Connect(refresh)
 	end
 	player:GetAttributeChangedSignal("Collection"):Connect(refreshCollection)
 	for _, n in ipairs({ "MountainNumber", "Biome", "MountainLeft", "MoveProgress", "HeartHP", "HeartShield", "Phase" }) do
@@ -626,9 +809,18 @@ function UI.Init(sound, rem)
 			g.caption.Text = string.format("%d:%02d", math.floor(left / 60), left % 60)
 			g.button.Rotation = 0
 		end
-		-- обучение
-		while HINTS[hintStep] and HINTS[hintStep][2]() do hintStep += 1 end
-		if HINTS[hintStep] then
+		-- обучение (подсказка с таймаутом уступает следующей)
+		while HINTS[hintStep] and (HINTS[hintStep][2]() or (HINTS[hintStep][3] and hintShown > 0 and now - hintShown > HINTS[hintStep][3])) do
+			hintStep += 1
+			hintShown = 0
+		end
+		if player:GetAttribute("CarryingPebble") then
+			hud.hint.Visible = true
+			hud.hintText.Text = "🌟 Неси ТОТ САМЫЙ КАМЕШЕК в ЗАЛ СЛАВЫ — иди за золотой стрелкой!"
+		elseif UI.BuildActive then
+			hud.hint.Visible = false
+		elseif HINTS[hintStep] then
+			if hintShown == 0 then hintShown = now end
 			hud.hint.Visible = true
 			hud.hintText.Text = HINTS[hintStep][1]
 		else

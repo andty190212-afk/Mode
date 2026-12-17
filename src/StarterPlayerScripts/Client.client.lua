@@ -15,16 +15,32 @@ local Anim = require(ClientMods:WaitForChild("Anim"))
 local Comp = require(ClientMods:WaitForChild("Companions"))
 local Ambient = require(ClientMods:WaitForChild("Ambient"))
 local UI = require(ClientMods:WaitForChild("UI"))
+local Belts = require(ClientMods:WaitForChild("Belts"))
+local Build = require(ClientMods:WaitForChild("Build"))
+local RobotsC = require(ClientMods:WaitForChild("Robots"))
+local Detector = require(ClientMods:WaitForChild("Detector"))
+local AdminPanel = require(ClientMods:WaitForChild("AdminPanel"))
+local Content = require(ClientMods:WaitForChild("Content"))
 
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local R = {}
-for _, n in ipairs({ "Dig", "Notify", "FX", "Swing", "Collected", "PetFetch", "Sold", "Buy", "Rebirth", "Gift" }) do
+for _, n in ipairs({ "Dig", "Notify", "FX", "Swing", "Collected", "PetFetch", "Sold", "Buy", "Rebirth", "Gift", "Build", "Conveyor", "Robot", "Robux", "Admin" }) do
 	R[n] = remotes:WaitForChild(n)
 end
 
-UI.Init(Sound, { Buy = R.Buy, Rebirth = R.Rebirth, Gift = R.Gift })
+UI.Init(Sound, { Buy = R.Buy, Rebirth = R.Rebirth, Gift = R.Gift, Robux = R.Robux })
 Comp.Init(FX)
 FX.GetBagPos = Comp.BagPos
+Belts.Init({ FX = FX, Sound = Sound, UI = UI, Ambient = Ambient }, R.Conveyor)
+Build.Init({ UI = UI, Sound = Sound, FX = FX, Belts = Belts }, R.Build)
+RobotsC.Init({ FX = FX, Sound = Sound }, R.Robot)
+Detector.Init({ UI = UI, Sound = Sound, FX = FX })
+AdminPanel.Init({ UI = UI, Sound = Sound }, R.Admin)
+Content.Init({ UI = UI, FX = FX, Sound = Sound })
+UI.SideButtons.Build.button.MouseButton1Click:Connect(function() Build.Toggle() end)
+UI.OnAction = function(action)
+	if action == "Открыть стройку" then Build.Toggle(true) end
+end
 
 local fmt = Config.Format
 local C = Color3.fromRGB
@@ -191,11 +207,20 @@ end
 
 UserInputService.InputBegan:Connect(function(input, processed)
 	if processed then return end
+	if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and Build.Active then
+		return
+	end
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
 		holding = true
 	elseif input.UserInputType == Enum.UserInputType.Touch then
 		holding = true
 		touchPos = input.Position
+	elseif input.KeyCode == Enum.KeyCode.C then
+		Build.Toggle()
+	elseif input.KeyCode == Enum.KeyCode.Q then
+		Detector.Toggle()
+	elseif input.KeyCode == Enum.KeyCode.P then
+		AdminPanel.Toggle()
 	elseif input.KeyCode == Enum.KeyCode.E then
 		UI.Scan()
 	elseif input.KeyCode == Enum.KeyCode.B then
@@ -216,7 +241,12 @@ end)
 local INDICATOR_COLORS = { terrain = C(255, 255, 255), weak = C(255, 200, 60), node = C(120, 230, 255), heart = C(255, 90, 130) }
 
 RunService.RenderStepped:Connect(function(dt)
-	updateTarget()
+	if Build.Active then
+		target = nil
+		holding = false
+	else
+		updateTarget()
+	end
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -269,42 +299,75 @@ end)
 -- Сканер недр
 ----------------------------------------------------------------------
 local scanReady = 0
+local function scanLevel()
+	return Config.Scanner[math.clamp(player:GetAttribute("ScannerLevel") or 1, 1, #Config.Scanner)]
+end
 function UI.Scan()
 	local now = os.clock()
-	if now < scanReady then return end
+	if now < scanReady then
+		UI.Popup("📡 Сканер перезаряжается…", C(170, 220, 210), 20, 0.62)
+		return
+	end
 	local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	if not hrp then return end
-	scanReady = now + 8
+	local L = scanLevel()
+	local R = L.Radius
+	scanReady = now + L.Cooldown
 	UI.Flags.scanned = true
-	FX.Sphere(hrp.Position, 75, C(120, 255, 210), 1.3)
+	FX.Sphere(hrp.Position, R, C(120, 255, 210), 0.6 + R / 80)
 	Sound.Play("Collect", 0.6, 2)
+	local myTier = player:GetAttribute("ToolTier") or 1
 	local found = {}
 	local ores = workspace:FindFirstChild("Ores")
 	if ores then
 		for _, m in ipairs(ores:GetChildren()) do
-			local d = (m:GetPivot().Position - hrp.Position).Magnitude
-			if d < 75 then table.insert(found, { m, d }) end
+			if m.PrimaryPart and (L.Artifacts or not m:GetAttribute("Artifact")) then
+				local d = (m:GetPivot().Position - hrp.Position).Magnitude
+				if d < R then table.insert(found, { m, d }) end
+			end
 		end
 	end
 	local heart = workspace:FindFirstChild("Heart")
-	if heart then table.insert(found, { heart, (heart:GetPivot().Position - hrp.Position).Magnitude }) end
+	if heart and L.Heart then table.insert(found, { heart, (heart:GetPivot().Position - hrp.Position).Magnitude }) end
 	table.sort(found, function(a, b) return a[2] < b[2] end)
+	if #found == 0 then
+		UI.Popup("📡 " .. L.Name .. ": рядом пусто (радиус " .. R .. ")", C(170, 220, 210), 20, 0.62)
+	end
 	for i, e in ipairs(found) do
-		if i > 40 then break end
+		if i > L.Max then break end
 		local m = e[1]
 		local name, icon, col
 		if m == heart then
 			name, icon, col = "Сердце горы", "❤", C(255, 90, 130)
 		elseif m:GetAttribute("Artifact") then
-			name, icon, col = "Находка?", "❓", C(255, 230, 150)
+			name, icon, col = "Находка", "🎁", C(255, 230, 150)
+		elseif m:GetAttribute("Critter") then
+			name, icon, col = "Золотой жук", "🪲", C(255, 210, 60)
+		elseif m:GetAttribute("Chest") and L.Names then
+			local cd = Config.Chests[m:GetAttribute("Chest")]
+			name, icon, col = cd and cd.Name or "Сундук", "🧰", cd and cd.Body or C(200, 150, 80)
+			local need = m:GetAttribute("MinTier") or 1
+			if L.Lock and need > myTier then
+				icon = "🔒"
+				name ..= " · нужен " .. Config.Tools[need].Name
+			end
+			if L.Value and cd then name ..= " · клад ×" .. cd.Mult end
+		elseif not L.Names then
+			name, icon, col = "что-то есть", "❓", C(220, 230, 225)
 		else
-			local o = Config.Ores[m:GetAttribute("Ore") or ""]
-			name, icon, col = m:GetAttribute("Ore") or "?", "💎", o and o.Color or C(255, 255, 255)
+			local oreName = m:GetAttribute("Ore") or "?"
+			local o = Config.Ores[oreName]
+			name, icon, col = oreName, "💎", o and o.Color or C(255, 255, 255)
+			if L.Lock and o and (o.MinTier or 1) > myTier then
+				icon = "🔒"
+				name ..= " · нужен " .. Config.Tools[o.MinTier].Name
+			end
+			if L.Value and o then name ..= " · $" .. Config.Format(o.Value * o.Gems) end
 		end
-		task.delay(e[2] / 75 * 0.9, function()
+		task.delay(e[2] / R * 0.9, function()
 			if not m.Parent then return end
 			local bb = Instance.new("BillboardGui")
-			bb.Size = UDim2.fromOffset(120, 46)
+			bb.Size = UDim2.fromOffset(L.Names and 170 or 90, 46)
 			bb.AlwaysOnTop = true
 			bb.LightInfluence = 0
 			bb.Adornee = m.PrimaryPart
@@ -319,7 +382,7 @@ function UI.Scan()
 			t.Text = icon .. "\n" .. name .. " · " .. math.floor(e[2]) .. "м"
 			t.Parent = bb
 			Debris:AddItem(bb, 7)
-			if i <= 15 then
+			if i <= (L.Highlight or 0) then
 				local h = Instance.new("Highlight")
 				h.FillColor = col
 				h.OutlineColor = col
@@ -360,7 +423,7 @@ RunService.RenderStepped:Connect(function()
 	local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	local zone = workspace:FindFirstChild("DropZone")
 	local full = attr("BagCount") >= (player:GetAttribute("Capacity") or 1)
-	if hrp and zone and full and (zone.Position - hrp.Position).Magnitude > 16 then
+	if hrp and zone and full and not player:GetAttribute("CarryingPebble") and (zone.Position - hrp.Position).Magnitude > 16 then
 		local pos = hrp.Position + Vector3.new(0, 4.6 + math.sin(os.clock() * 5) * 0.3, 0)
 		local to = Vector3.new(zone.Position.X, pos.Y, zone.Position.Z)
 		local cf = CFrame.lookAt(pos, to)
@@ -458,6 +521,21 @@ handlers.nodehit = function(model, pos, ratio, userId)
 	if userId == player.UserId then
 		UI.NodeHP(model, ratio)
 		FX.Shake(0.15)
+	end
+end
+-- слишком твёрдо: искры отскакивают, металлический звон, руда не трескается
+handlers.nodeclang = function(model, pos, userId)
+	FX.Sparks(pos, C(255, 250, 235), 14, 22)
+	FX.Ring(pos, 3, C(255, 255, 255), 0.25, 0.15)
+	Sound.At("Hit", pos, 2.1 + math.random() * 0.2, 0.7)
+	Sound.At("Crystal", pos, 2.6, 0.35)
+	if userId == player.UserId then
+		FX.Shake(0.25)
+		local ore = model and model.Parent and model:GetAttribute("Ore")
+		local def = ore and Config.Ores[ore]
+		local minT = model and model.Parent and model:GetAttribute("MinTier") or (def and def.MinTier) or 1
+		local need = Config.Tools[minT]
+		if need then UI.NodeHP(model, (model:GetAttribute("HP") or 1) / (model:GetAttribute("MaxHP") or 1), "🔒 " .. need.Name) end
 	end
 end
 handlers.nodebreak = function(model, pos, userId)
@@ -560,12 +638,16 @@ handlers.rebirth = function(userId)
 	if userId == player.UserId then FX.Flash(C(200, 140, 255), 0.6, 1) end
 end
 
+for k, f in pairs(Content.Handlers) do handlers[k] = f end
 R.FX.OnClientEvent:Connect(function(kind, ...)
 	local h = handlers[kind]
+	local ok, err
 	if h then
-		local ok, err = pcall(h, ...)
-		if not ok then warn("[FX]", kind, err) end
+		ok, err = pcall(h, ...)
+	else
+		ok, err = pcall(Detector.FX, kind, ...)
 	end
+	if not ok then warn("[FX]", kind, err) end
 end)
 
 -- камни летят в рюкзак
@@ -623,12 +705,22 @@ R.Notify.OnClientEvent:Connect(function(kind, a, b, c)
 		UI.Popup("💎 " .. a .. "  ≈ $" .. fmt(b), o and o.Color or C(255, 255, 255), 30, 0.55)
 	elseif kind == "artifact" then
 		UI.Artifact(a, b, c)
+	elseif kind == "tooHard" then
+		local need = Config.Tools[b or 1]
+		UI.Popup("🔒 Слишком твёрдо! Нужен: " .. (need and need.Name or "инструмент сильнее"), C(255, 190, 120), 24, 0.5)
 	elseif kind == "shield" then
 		UI.Popup("🛡 Сердце под щитом! Перенесено " .. math.floor((a or 0) * 100) .. "%", C(140, 220, 255), 24)
 	elseif kind == "reward" then
 		UI.Coins(a)
 	elseif kind == "announce" then
 		UI.Banner(a, b)
+	elseif kind == "announceLocal" then
+		UI.Banner(a, C(255, 220, 150))
+	elseif Content.Notify(kind, a, b, c) then
+		return
+	else
+		local ok, err = pcall(Detector.Notify, kind, a, b, c)
+		if not ok then warn("[Notify]", kind, err) end
 	end
 end)
 
@@ -641,4 +733,4 @@ player:GetAttributeChangedSignal("BagCount"):Connect(function()
 end)
 player:GetAttributeChangedSignal("Combo"):Connect(function() UI.Combo(attr("Combo")) end)
 
-print("[MoveTheMountain] Клиент готов. Зажми ЛКМ на горе — копай. E — сканер, B — магазин.")
+print("[MoveTheMountain] Клиент готов. ЛКМ — копать, E — сканер, Q — камнеискатель, C — стройка, F — подобрать, B — магазин.")

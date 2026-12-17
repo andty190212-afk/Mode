@@ -74,12 +74,12 @@ local function module(name, path, parent) return make("ModuleScript", { Name = n
 module("GameConfig", "ReplicatedStorage/GameConfig.lua", rs)
 module("ModelBuilder", "ReplicatedStorage/ModelBuilder.lua", rs)
 local client = make("Folder", { Name = "Client" }, rs)
-for _, n in { "Sound", "FX", "Anim", "Companions", "Ambient", "UI" } do
+for _, n in { "Sound", "FX", "Anim", "Companions", "Ambient", "UI", "Belts", "Build", "Robots", "Detector", "AdminPanel", "Content" } do
 	module(n, "ReplicatedStorage/Client/" .. n .. ".lua", client)
 end
 
 local mods = make("Folder", { Name = "Modules" }, sss)
-for _, n in { "PlayerData", "Mountain", "Loot", "World", "Events" } do
+for _, n in { "PlayerData", "Mountain", "Loot", "World", "Events", "Conveyor", "Robots", "Pebbles", "Monetization", "Admin", "Quests", "Chests" } do
 	module(n, "ServerScriptService/Modules/" .. n .. ".lua", mods)
 end
 make("Script", { Name = "Main", Source = src("ServerScriptService/Main.server.lua") }, sss)

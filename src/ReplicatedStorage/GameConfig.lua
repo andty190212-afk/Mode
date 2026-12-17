@@ -88,13 +88,16 @@ Config.Mountain = {
 	BaseRadius = 78, RadiusGrowth = 6, MaxRadius = 108,
 	HeightRatio = 1.0,
 	StonesPerVoxel = 4,     -- 1 воксель (4x4x4) = 4 камня
-	MoveGoal = 0.55,        -- сколько объёма горы нужно перенести, чтобы снять щит с Сердца
+	CoinPerStone = 3,       -- множитель цены камня (баланс: камень = ценность породы × 3)
+	-- сколько объёма горы перенести, чтобы снять щит с Сердца: 30% на первой, +3% за каждую, максимум 45%
+	MoveGoalBase = 0.30, MoveGoalStep = 0.03, MoveGoalMax = 0.45,
 	SiteCenter = Vector3.new(0, 0, 340), -- стройка новой горы
 	ProcessorPos = Vector3.new(0, 0, 135),
 	SpawnPos = Vector3.new(38, 0, 150),
 	WeakPointEvery = 10, MaxWeakPoints = 5,
 	NodeBase = 70, NodePerMountain = 12,
-	CompletionReward = 3000,
+	-- награда за сдвинутую гору: 25k × 2.5^(n−1); каждому 30% просто за участие + 70% по доле вклада
+	CompletionReward = 25000, CompletionGrowth = 2.5,
 }
 
 Config.Heart = { BaseHP = 1200, PerPlayer = 0.6, Growth = 1.6, PulseEvery = 9, PulseRadius = 34 }
@@ -115,24 +118,25 @@ Config.Materials = {
 ----------------------------------------------------------------------
 -- РУДЫ (жилы внутри горы). Shape: crystal / nugget / chunk / fossil / candy
 ----------------------------------------------------------------------
+-- MinTier: минимальный инструмент (номер в Config.Tools). Слабее — «дзынь», руда не ломается.
 Config.Ores = {
-	["Уголь"]           = { HP = 6,   Gems = 3, Value = 15,    Color = C(35, 35, 40),    Material = M.Slate,         Shape = "chunk" },
-	["Железо"]          = { HP = 14,  Gems = 3, Value = 45,    Color = C(190, 125, 95),  Material = M.CorrodedMetal, Shape = "chunk" },
-	["Золото"]          = { HP = 26,  Gems = 4, Value = 160,   Color = C(255, 200, 40),  Material = M.Foil,          Shape = "nugget", Sparkle = true },
-	["Изумруд"]         = { HP = 55,  Gems = 4, Value = 550,   Color = C(40, 220, 120),  Material = M.Glass,         Shape = "crystal", Glow = true, Announce = true },
-	["Алмаз"]           = { HP = 110, Gems = 5, Value = 2200,  Color = C(165, 235, 255), Material = M.Glass,         Shape = "crystal", Glow = true, Announce = true },
-	["Звёздный камень"] = { HP = 320, Gems = 6, Value = 14000, Color = C(190, 90, 255),  Material = M.Neon,          Shape = "crystal", Glow = true, Announce = true },
-	["Сапфир"]          = { HP = 60,  Gems = 4, Value = 650,   Color = C(50, 110, 255),  Material = M.Glass,         Shape = "crystal", Glow = true, Announce = true },
-	["Лёд вечности"]    = { HP = 140, Gems = 5, Value = 2600,  Color = C(200, 245, 255), Material = M.Ice,           Shape = "crystal", Glow = true, Announce = true },
-	["Обсидиан"]        = { HP = 40,  Gems = 4, Value = 300,   Color = C(30, 20, 45),    Material = M.Glass,         Shape = "crystal" },
-	["Рубин"]           = { HP = 70,  Gems = 4, Value = 800,   Color = C(230, 30, 60),   Material = M.Glass,         Shape = "crystal", Glow = true, Announce = true },
-	["Огненный опал"]   = { HP = 260, Gems = 6, Value = 12000, Color = C(255, 120, 30),  Material = M.Neon,          Shape = "crystal", Glow = true, Announce = true },
-	["Окаменелость"]    = { HP = 45,  Gems = 4, Value = 700,   Color = C(235, 225, 200), Material = M.Limestone,     Shape = "fossil", Announce = true },
-	["Аметист"]         = { HP = 65,  Gems = 4, Value = 700,   Color = C(160, 80, 230),  Material = M.Glass,         Shape = "crystal", Glow = true, Announce = true },
-	["Карамель"]        = { HP = 20,  Gems = 4, Value = 120,   Color = C(230, 150, 50),  Material = M.Glass,         Shape = "candy" },
-	["Мармелад"]        = { HP = 50,  Gems = 4, Value = 600,   Color = C(255, 70, 140),  Material = M.Glass,         Shape = "candy", Glow = true, Announce = true },
-	["Золотая обёртка"] = { HP = 200, Gems = 6, Value = 9000,  Color = C(255, 215, 60),  Material = M.Foil,          Shape = "nugget", Sparkle = true, Announce = true },
-	["Метеорит"]        = { HP = 600, Gems = 8, Value = 25000, Color = C(150, 70, 255),  Material = M.CrackedLava,   Shape = "chunk", Glow = true, Announce = true },
+	["Уголь"]           = { MinTier = 1, HP = 6,   Gems = 3, Value = 15,    Color = C(35, 35, 40),    Material = M.Slate,         Shape = "chunk" },
+	["Железо"]          = { MinTier = 1, HP = 14,  Gems = 3, Value = 45,    Color = C(190, 125, 95),  Material = M.CorrodedMetal, Shape = "chunk" },
+	["Золото"]          = { MinTier = 2, HP = 26,  Gems = 4, Value = 160,   Color = C(255, 200, 40),  Material = M.Foil,          Shape = "nugget", Sparkle = true },
+	["Изумруд"]         = { MinTier = 3, HP = 55,  Gems = 4, Value = 550,   Color = C(40, 220, 120),  Material = M.Glass,         Shape = "crystal", Glow = true, Announce = true },
+	["Алмаз"]           = { MinTier = 4, HP = 110, Gems = 5, Value = 2200,  Color = C(165, 235, 255), Material = M.Glass,         Shape = "crystal", Glow = true, Announce = true },
+	["Звёздный камень"] = { MinTier = 6, HP = 320, Gems = 6, Value = 14000, Color = C(190, 90, 255),  Material = M.Neon,          Shape = "crystal", Glow = true, Announce = true },
+	["Сапфир"]          = { MinTier = 3, HP = 60,  Gems = 4, Value = 650,   Color = C(50, 110, 255),  Material = M.Glass,         Shape = "crystal", Glow = true, Announce = true },
+	["Лёд вечности"]    = { MinTier = 4, HP = 140, Gems = 5, Value = 2600,  Color = C(200, 245, 255), Material = M.Ice,           Shape = "crystal", Glow = true, Announce = true },
+	["Обсидиан"]        = { MinTier = 3, HP = 40,  Gems = 4, Value = 300,   Color = C(30, 20, 45),    Material = M.Glass,         Shape = "crystal" },
+	["Рубин"]           = { MinTier = 3, HP = 70,  Gems = 4, Value = 800,   Color = C(230, 30, 60),   Material = M.Glass,         Shape = "crystal", Glow = true, Announce = true },
+	["Огненный опал"]   = { MinTier = 6, HP = 260, Gems = 6, Value = 12000, Color = C(255, 120, 30),  Material = M.Neon,          Shape = "crystal", Glow = true, Announce = true },
+	["Окаменелость"]    = { MinTier = 3, HP = 45,  Gems = 4, Value = 700,   Color = C(235, 225, 200), Material = M.Limestone,     Shape = "fossil", Announce = true },
+	["Аметист"]         = { MinTier = 3, HP = 65,  Gems = 4, Value = 700,   Color = C(160, 80, 230),  Material = M.Glass,         Shape = "crystal", Glow = true, Announce = true },
+	["Карамель"]        = { MinTier = 1, HP = 20,  Gems = 4, Value = 120,   Color = C(230, 150, 50),  Material = M.Glass,         Shape = "candy" },
+	["Мармелад"]        = { MinTier = 3, HP = 50,  Gems = 4, Value = 600,   Color = C(255, 70, 140),  Material = M.Glass,         Shape = "candy", Glow = true, Announce = true },
+	["Золотая обёртка"] = { MinTier = 5, HP = 200, Gems = 6, Value = 9000,  Color = C(255, 215, 60),  Material = M.Foil,          Shape = "nugget", Sparkle = true, Announce = true },
+	["Метеорит"]        = { MinTier = 6, HP = 600, Gems = 8, Value = 9000,  Color = C(150, 70, 255),  Material = M.CrackedLava,   Shape = "chunk", Glow = true, Announce = true },
 }
 
 ----------------------------------------------------------------------
@@ -208,12 +212,82 @@ Config.ArtifactReward = 5000         -- монет за находку (×ном
 Config.CollectionBonus = 0.25        -- +25% к монетам навсегда за полный набор
 
 Config.Gift = { Interval = 900 }     -- подарок каждые 15 минут
-Config.Events = { Interval = 120, DoubleCoinsTime = 60 }
+Config.Events = { Interval = 120, DoubleCoinsTime = 60, PowerRushTime = 60, BeetleTime = 45 }
+
+----------------------------------------------------------------------
+-- ЗАДАНИЯ ДНЯ: 3 штуки (лёгкое, среднее, сложное), обновляются в полночь по UTC.
+-- Goal — цель для лёгкого/среднего/сложного; Scale = true — цель растёт с инструментом.
+-- Награда = Reward[i] × «база прогресса» (как у паков монет), за все три — ещё AllBonus.
+----------------------------------------------------------------------
+Config.Quests = {
+	Reward = { 0.25, 0.5, 1.0 },
+	AllBonus = 0.6,
+	Pool = {
+		{ Key = "stones", Icon = "🪨", Text = "Добудь %s камней", Goal = { 400, 2000, 8000 }, Scale = true },
+		{ Key = "sells", Icon = "⚙", Text = "Сдай рюкзак в переработчик %s раз", Goal = { 5, 12, 25 } },
+		{ Key = "ores", Icon = "💎", Text = "Расколи %s руд", Goal = { 3, 8, 16 } },
+		{ Key = "fakes", Icon = "🐸", Text = "Откопай %s поддельных камешков", Goal = { 1, 3, 6 } },
+		{ Key = "belt", Icon = "🏭", Text = "Довези конвейером %s камней", Goal = { 300, 1500, 6000 }, Scale = true },
+		{ Key = "weak", Icon = "✨", Text = "Расколи %s трещин на склоне", Goal = { 2, 5, 10 } },
+		{ Key = "chests", Icon = "🧰", Text = "Открой %s сундук(а)", Goal = { 1, 2, 4 } },
+		{ Key = "heart", Icon = "❤", Text = "Нанеси Сердцу горы %s урона", Goal = { 80, 300, 1000 }, Scale = true },
+		{ Key = "events", Icon = "🎉", Text = "Поучаствуй в %s событиях (жук, клад, звездопад…)", Goal = { 1, 2, 4 } },
+	},
+}
+
+----------------------------------------------------------------------
+-- СУНДУКИ: закопаны в горе. Открыть можно инструментом не слабее MinTier.
+-- Награда = Mult × «база прогресса» того, кто открыл. HP растёт с номером горы.
+----------------------------------------------------------------------
+Config.Chests = {
+	{ Name = "Деревянный сундук", MinTier = 2, HP = 30,   Mult = 0.12, Weight = 50, Body = C(150, 100, 55),  Trim = C(90, 90, 100),   Material = M.WoodPlanks },
+	{ Name = "Железный сундук",   MinTier = 4, HP = 120,  Mult = 0.3,  Weight = 30, Body = C(120, 125, 135), Trim = C(60, 60, 70),    Material = M.DiamondPlate },
+	{ Name = "Золотой сундук",    MinTier = 6, HP = 420,  Mult = 0.7,  Weight = 15, Body = C(255, 200, 60),  Trim = C(180, 110, 30),  Material = M.Foil },
+	{ Name = "Алмазный сундук",   MinTier = 8, HP = 1600, Mult = 1.8,  Weight = 5,  Body = C(150, 230, 255), Trim = C(60, 120, 200),  Material = M.Glass },
+}
+Config.ChestsPerMountain = { Base = 4, Per = 1, Max = 10 }
 Config.DayLengthSeconds = 840
 Config.Loot = { Max = 260, Lifetime = 70 }
 
--- Game Pass ID (0 = выключено)
-Config.GamePasses = { DoubleCoins = 0, DoubleBag = 0, AutoSell = 0 }
+----------------------------------------------------------------------
+-- ДОНАТ (Robux). Id = 0 — товар ещё не создан: в магазине будет кнопка «Скоро».
+-- Как включить: Creator Dashboard → твой опыт → Monetization →
+--   Passes — создай пропуск, скопируй его ID в Config.GamePasses;
+--   Developer Products — создай продукт, скопируй ID в Config.Products[...].Id.
+-- Price — рекомендуемая цена для витрины; если ID указан, игра покажет настоящую цену из Roblox.
+----------------------------------------------------------------------
+Config.GamePasses = { DoubleCoins = 0, DoubleBag = 0, AutoSell = 0, VIP = 0, RobotSlot = 0 }
+Config.PassInfo = {
+	{ Key = "DoubleCoins", Icon = "💰", Name = "x2 Монеты навсегда", Price = 299, Desc = "Каждая сдача, руда и награда — вдвое больше" },
+	{ Key = "VIP", Icon = "👑", Name = "VIP-горняк", Price = 399, Desc = "+25% монет, +1 место для робота, золотой титул над головой" },
+	{ Key = "DoubleBag", Icon = "🎒", Name = "x2 Вместимость", Price = 149, Desc = "Любой рюкзак и тележка вмещают вдвое больше" },
+	{ Key = "AutoSell", Icon = "🚀", Name = "Автосдача", Price = 199, Desc = "Полный рюкзак сам улетает в переработчик — не нужно бегать" },
+	{ Key = "RobotSlot", Icon = "🤖", Name = "+1 место для робота", Price = 249, Desc = "Флот роботов 4 вместо 3 (с VIP — 5)" },
+}
+Config.VIPBonus = 0.25
+
+-- АДМИНЫ: владелец места (или ранг ≥ AdminGroupRank в группе-владельце) — всегда. Добавь UserId помощников сюда.
+-- В Studio админ-панель доступна всем (для тестов). Открыть: клавиша P или кнопка 🛠.
+Config.Admins = {}
+Config.AdminGroupRank = 254
+
+-- Developer Products (покупаются много раз). Coins — монеты = Mult × «база прогресса»
+-- (база = награда за текущую гору или цена следующего инструмента — что больше), так пак полезен на любом этапе.
+Config.Products = {
+	{ Key = "CoinsS", Id = 0, Kind = "coins", Mult = 0.4, Icon = "🪙", Name = "Горсть монет", Price = 25, Desc = "Немного монет на ближайшую покупку" },
+	{ Key = "CoinsM", Id = 0, Kind = "coins", Mult = 1.5, Icon = "💰", Name = "Мешок монет", Price = 79, Desc = "Хватит на следующий инструмент", Best = true },
+	{ Key = "CoinsL", Id = 0, Kind = "coins", Mult = 5, Icon = "🏦", Name = "Сундук монет", Price = 199, Desc = "Огромная куча — прыжок через несколько покупок" },
+	{ Key = "Boost", Id = 0, Kind = "boost", Minutes = 30, Icon = "⚡", Name = "x2 монеты на 30 минут", Price = 49, Desc = "Складывается: купил дважды — час. Таймер идёт и в оффлайне" },
+	{ Key = "Robot", Id = 0, Kind = "robot", Tier = 2, Icon = "🔩", Name = "Бур-бот в подарок", Price = 99, Desc = "Сразу в твой флот (если флот уже полон сильными — отдадим монетами)" },
+	{ Key = "Nuke", Id = 0, Kind = "nuke", Radius = 15, Icon = "💥", Name = "Мега-динамит", Price = 35, Desc = "Взрывает огромную воронку в горе. Камни летят всем вокруг!" },
+	{ Key = "PebbleHint", Id = 0, Kind = "pebble", Seconds = 45, Icon = "📍", Name = "Метка камешка", Price = 49, Desc = "45 секунд видишь, где спрятан ТОТ САМЫЙ камешек" },
+}
+function Config.ProductByKey(key)
+	for _, p in ipairs(Config.Products) do
+		if p.Key == key then return p end
+	end
+	return nil
+end
 
 -- Звуки: встроенные в клиент Roblox. Замени на свои rbxassetid:// из Creator Store.
 Config.Sounds = {
@@ -226,10 +300,100 @@ Config.Sounds = {
 	Crystal = "rbxasset://sounds/glassbreak.wav",
 	Boom = "rbxasset://sounds/Rocket shot.wav",
 	Rumble = "rbxasset://sounds/HalloweenThunder.wav",
+	Beep = "rbxasset://sounds/electronicpingshort.wav",
+	Step = "rbxasset://sounds/action_footsteps_plastic.mp3",
+	Jump = "rbxasset://sounds/action_jump.mp3",
+	Splash = "rbxasset://sounds/impact_water.mp3",
 }
+
+----------------------------------------------------------------------
+-- ТОТ САМЫЙ КАМЕШЕК: настоящий + подделки внутри каждой горы
+----------------------------------------------------------------------
+Config.Pebble = {
+	FakesBase = 10, FakesPerMountain = 3, FakesMax = 28,
+	DepthBase = 7, DepthPerMountain = 3, DepthMax = 30,
+	RewardBase = 15000, RewardGrowth = 2.4, -- 15k × 2.4^(n−1) × множитель игрока
+	FakeReward = 120, FakeGrowth = 1.8,      -- утешительный приз за подделку
+	ProgressBoost = 0.25,   -- доставка двигает гору на 25% цели переноса
+	CarrySlow = 0.72,       -- скорость с камешком над головой
+	PedestalRadius = 9,
+	HallPos = Vector3.new(-56, 0, 168),
+}
+Config.Detector = {
+	{ Name = "Камнеискатель I", Price = 0, Range = 22, Desc = "Старенький. Пищит, только если камешек совсем рядом" },
+	{ Name = "Камнеискатель II", Price = 5000, Range = 50, Desc = "Ловит сигнал вдвое дальше" },
+	{ Name = "Камнеискатель III", Price = 75000, Range = 90, Arrow = true, Desc = "Стрелка показывает, куда копать" },
+	{ Name = "Камнеискатель IV", Price = 1500000, Range = 140, Arrow = true, Filter = true, Desc = "Отличает подделки: настоящий сигнал — красный" },
+}
+
+-- СКАНЕР НЕДР (E): в начале почти бесполезен, улучшается в магазине (вкладка «Приборы»)
+-- Max — сколько находок отметит, Names — пишет название руды, Lock — показывает, хватит ли инструмента,
+-- Highlight — сколько ближайших подсветит сквозь камень, Heart/Artifacts — видит Сердце и находки, Value — цену
+Config.Scanner = {
+	{ Name = "Ржавый щуп", Price = 0, Radius = 22, Cooldown = 20, Max = 3,
+		Desc = "Тыкает в гору и говорит «там что-то есть». Что именно — загадка" },
+	{ Name = "Эхолот", Price = 2500, Radius = 40, Cooldown = 14, Max = 8, Names = true, Lock = true,
+		Desc = "Называет руды и подсказывает, хватит ли твоего инструмента" },
+	{ Name = "Георадар", Price = 45000, Radius = 65, Cooldown = 10, Max = 18, Names = true, Lock = true, Highlight = 6, Heart = true, Artifacts = true,
+		Desc = "Подсвечивает руды сквозь камень, видит находки и Сердце горы" },
+	{ Name = "Квантовый томограф", Price = 900000, Radius = 100, Cooldown = 6, Max = 40, Names = true, Lock = true, Highlight = 15, Heart = true, Artifacts = true, Value = true,
+		Desc = "Видит всё насквозь и сразу говорит, сколько это стоит" },
+}
+
+----------------------------------------------------------------------
+-- КОНВЕЙЕРЫ: игрок сам строит линию от воронки до переработчика
+----------------------------------------------------------------------
+Config.Belt = {
+	Cell = 4,
+	BuildRadius = 300,
+	MountainGap = 12,       -- не ближе R + 12 к центру горы
+	Pieces = {
+		{ Kind = "belt",    Name = "Лента",            Icon = "➡", Price = 150,   Max = 90, Desc = "Везёт камни туда, куда смотрит стрелка" },
+		{ Kind = "hopper",  Name = "Приёмная воронка", Icon = "🕳", Price = 2500,  Max = 3,  Desc = "Встань рядом — рюкзак высыпется сюда. Роботы тоже несут сюда" },
+		{ Kind = "booster", Name = "Ускоритель",       Icon = "⏩", Price = 4000,  Max = 12, Desc = "Камни едут вдвое быстрее" },
+		{ Kind = "crusher", Name = "Дробилка",         Icon = "⚙", Price = 60000, Max = 4,  Desc = "+25% к цене камней, которые через неё проехали" },
+	},
+	BaseSpeed = 6, SpeedPerLevel = 2, MaxSpeedLevel = 10,
+	SpeedBasePrice = 900, SpeedGrowth = 1.9,
+	CrusherBonus = 0.25, MaxCrushers = 4,
+	DumpRadius = 7,
+	EmitInterval = 0.45,
+}
+function Config.BeltSpeed(level) return Config.Belt.BaseSpeed + (level or 0) * Config.Belt.SpeedPerLevel end
+function Config.BeltSpeedPrice(level) return math.floor(Config.Belt.SpeedBasePrice * Config.Belt.SpeedGrowth ^ level) end
+function Config.PieceDef(kind)
+	for _, d in ipairs(Config.Belt.Pieces) do
+		if d.Kind == kind then return d end
+	end
+	return nil
+end
+
+----------------------------------------------------------------------
+-- РОБОТЫ-КОПАТЕЛИ (до 3 на игрока)
+----------------------------------------------------------------------
+Config.Robots = {
+	{ Name = "Кроха-бот", Kind = "mini", ToolTier = 3, Icon = "🤖", Price = 3000, DigRadius = 2.6, Power = 0.7, Interval = 1.25, Windup = 0.42, Carry = 20, Speed = 9, Reach = 4.2, NodeDamage = 3,
+		Desc = "Маленький, но упорный. Машет киркой" },
+	{ Name = "Бур-бот", Kind = "drill", ToolTier = 5, Icon = "🔩", Price = 45000, DigRadius = 3.4, Power = 0.95, Interval = 0.85, Windup = 0.3, Carry = 90, Speed = 11, Reach = 5, NodeDamage = 10,
+		Desc = "Вгрызается буром, искры во все стороны" },
+	{ Name = "Экскаватор-бот", Kind = "excavator", ToolTier = 7, Icon = "🚜", Price = 700000, DigRadius = 5.5, Power = 1.1, Interval = 1.9, Windup = 0.8, Carry = 700, Speed = 10, Reach = 9, NodeDamage = 40,
+		Desc = "Гусеницы, стрела и ковш. Черпает по-взрослому" },
+	{ Name = "Мега-шагоход", Kind = "walker", ToolTier = 9, Icon = "🦿", Price = 15000000, DigRadius = 9, Power = 1.45, Interval = 2.5, Windup = 1.0, Carry = 6000, Speed = 13, Reach = 12, NodeDamage = 220,
+		Desc = "Четыре ноги и молот. Земля дрожит" },
+}
+Config.RobotSlots = 3 -- +1 за пропуск «+1 место», +1 за VIP
 
 function Config.SpeedPrice(level)
 	return math.floor(Config.Speed.BasePrice * Config.Speed.Growth ^ level)
+end
+
+function Config.MoveGoalFor(n)
+	local m = Config.Mountain
+	return math.min(m.MoveGoalBase + m.MoveGoalStep * math.max((n or 1) - 1, 0), m.MoveGoalMax)
+end
+
+function Config.CompletionRewardFor(n)
+	return Config.Mountain.CompletionReward * Config.Mountain.CompletionGrowth ^ math.max((n or 1) - 1, 0)
 end
 
 function Config.RebirthCost(r)

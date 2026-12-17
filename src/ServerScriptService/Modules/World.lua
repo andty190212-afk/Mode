@@ -177,6 +177,8 @@ function World.Build()
 	path(MC.SpawnPos, MC.ProcessorPos + Vector3.new(0, 0, 0), 12)
 	path(MC.ProcessorPos, MC.ProcessorPos + Vector3.new(0, 0, -60), 14)
 	path(MC.SpawnPos, MC.SiteCenter + Vector3.new(60, 0, -60), 10)
+	local hallPos = Config.Pebble.HallPos
+	path(MC.ProcessorPos + Vector3.new(-16, 0, 0), hallPos, 8)
 
 	-- фонари вдоль троп
 	for i = 0, 4 do
@@ -185,6 +187,9 @@ function World.Build()
 	end
 	lampPost(MC.ProcessorPos + Vector3.new(-14, 0, -18))
 	lampPost(MC.ProcessorPos + Vector3.new(14, 0, -18))
+	lampPost((MC.ProcessorPos + Vector3.new(-16, 0, 0)):Lerp(hallPos, 0.45) + Vector3.new(0, 0, -6))
+	lampPost(hallPos + Vector3.new(16, 0, 14))
+	lampPost(hallPos + Vector3.new(-16, 0, 14))
 
 	-- лес и валуны (не на горе и не на дорогах)
 	local function free(p)
@@ -192,6 +197,7 @@ function World.Build()
 		if (p - MC.SiteCenter).Magnitude < MC.MaxRadius * 0.72 + 22 then return false end
 		if math.abs(p.X) < 26 and p.Z > 100 and p.Z < 280 then return false end
 		if (p - MC.SpawnPos).Magnitude < 30 then return false end
+		if (p - hallPos).Magnitude < 42 then return false end
 		if (p - Vector3.new(-240, 0, 170)).Magnitude < 62 or (p - Vector3.new(230, 0, -180)).Magnitude < 46 then return false end
 		return true
 	end
