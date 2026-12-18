@@ -929,7 +929,7 @@ handlers.swing = function(src, windup, hitPos)
 		task.delay(windup * 0.6, function() Sound.At("Whoosh", hitPos, 0.7 - r.tier * 0.08, 0.5 + r.tier * 0.1) end)
 	end
 end
-handlers.hit = function(src, hitPos, radius, color, stones)
+handlers.hit = function(src, hitPos, radius, color, stones, mat)
 	local r = list[src]
 	if r then
 		r.lastHit = hitPos
@@ -941,17 +941,18 @@ handlers.hit = function(src, hitPos, radius, color, stones)
 	FX.Debris(hitPos, color, math.clamp(math.floor(2 + radius), 2, 10), math.clamp(radius * 0.22, 0.35, 2), math.clamp(radius / 5, 0.6, 1.6))
 	if kind == "drill" then
 		FX.Sparks(hitPos, C(255, 180, 70), 14, 14)
-		Sound.At("Hit", hitPos, 1.5 + math.random() * 0.2, 0.6)
+		Sound.Dig(hitPos, mat, { size = radius, scale = 0.8 })
 	elseif kind == "mini" then
 		FX.Sparks(hitPos, C(255, 230, 160), 4, 8)
-		Sound.At("Hit", hitPos, 1.25 + math.random() * 0.2, 0.55)
+		Sound.Dig(hitPos, mat, { size = radius, scale = 0.7 })
 	elseif kind == "excavator" then
 		FX.Ring(hitPos, radius * 1.3, color:Lerp(C(255, 255, 255), 0.4), 0.45, 0.3)
-		Sound.At("Break", hitPos, 0.9, 0.8)
+		Sound.Dig(hitPos, mat, { size = radius })
 	else
 		FX.Ring(hitPos, radius * 1.6, C(255, 200, 120), 0.5, 0.5)
 		FX.Explosion(hitPos, radius * 0.6)
-		Sound.At("Boom", hitPos, 1.1, 0.8, 220)
+		Sound.Dig(hitPos, mat, { size = radius })
+		Sound.At("Boom", hitPos, 1.1, 0.45, 220)
 	end
 	local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	if hrp and (kind == "walker" or kind == "excavator") then

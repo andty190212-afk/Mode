@@ -637,13 +637,24 @@ local function expect(cond, what) if not cond then report("check", what) end end
 local digCount = 0
 RS.Remotes.Dig.OnServerEvent:Connect(function() digCount += 1 end)
 print("== dig with hands")
+-- звук копания: один мягкий звук на удар, не два
+local SoundC = clientEnv.require("Sound")
+local digSounds = 0
+do
+	local orig = SoundC.Dig
+	SoundC.Dig = function(...)
+		digSounds += 1
+		return orig(...)
+	end
+end
 aimAt(surface)
 press(Enum.UserInputType.MouseButton1)
 step(4)
 release(Enum.UserInputType.MouseButton1)
 step(1)
 local s = PD.Get(LP)
-print("   digs received:", digCount)
+print("   digs received:", digCount, "dig sounds:", digSounds, "sfx group:", SoundC.Group and SoundC.Group:FindFirstChildOfClass("CompressorSoundEffect") ~= nil)
+expect(digSounds >= 1 and digSounds <= digCount + 1, "звук копания не играет или дублируется")
 if digCount == 0 then report("gameplay", "клиент не отправил ни одного удара") end
 print(("   bag=%.1f value=%.1f combo=%s loot=%d"):format(s.BagCount, s.BagValue, tostring(LP:GetAttribute("Combo")), #ws.Loot:GetChildren()))
 

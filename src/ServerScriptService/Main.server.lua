@@ -282,7 +282,7 @@ DigRE.OnServerEvent:Connect(function(player, target, hitPos)
 			end
 			local stones, value, mat = Mountain.Dig(hitPos, radius, power, player)
 			local col = Loot.StoneLook(mat)
-			FXRE:FireAllClients(crit and "crit" or "dig", hitPos, radius, col, player.UserId, s.ToolTier, stones)
+			FXRE:FireAllClients(crit and "crit" or "dig", hitPos, radius, col, player.UserId, s.ToolTier, stones, mat)
 			if stones > 0 then
 				value *= PD.WorldValue()
 				local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")

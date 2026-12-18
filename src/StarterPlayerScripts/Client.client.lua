@@ -120,7 +120,8 @@ local function updateTarget()
 		kind, model = "heart", heart
 	end
 	if not kind then return end
-	target = { inst = inst, pos = res.Position, normal = res.Normal, kind = kind, model = model }
+	local mat = (kind == "terrain" and res.Material) and res.Material.Name or nil
+	target = { inst = inst, pos = res.Position, normal = res.Normal, kind = kind, model = model, mat = mat }
 end
 
 local function inRange(t)
@@ -200,7 +201,12 @@ local function trySwing()
 		end
 		if t.Style ~= "throw" and t.Style ~= "blackhole" then
 			FX.Shake(t.Shake * 0.5)
-			Sound.At("Hit", tg.pos, 0.95 + math.random() * 0.25, 0.8)
+			if tg.kind == "terrain" or tg.kind == "weak" then
+				-- один мягкий звук копания на удар (сервер больше не дублирует его)
+				Sound.Dig(tg.pos, tg.mat, { mine = true, size = t.DigRadius, scale = t.Style == "rapid" and 0.7 or 1 })
+			else
+				Sound.At("Hit", tg.pos, 0.95 + math.random() * 0.25, 0.6)
+			end
 		end
 	end)
 end
@@ -475,7 +481,7 @@ end)
 local function myHrp() return player.Character and player.Character:FindFirstChild("HumanoidRootPart") end
 
 local handlers = {}
-handlers.dig = function(pos, radius, color, userId, tier, stones)
+handlers.dig = function(pos, radius, color, userId, tier, stones, mat)
 	if not FX.Near(pos) then return end
 	local t = Config.Tools[tier]
 	local mine = userId == player.UserId
@@ -488,12 +494,15 @@ handlers.dig = function(pos, radius, color, userId, tier, stones)
 		FX.Sphere(pos, radius, C(170, 80, 255), 0.5, Enum.Material.Neon)
 	end
 	if not mine then
-		Sound.At("Hit", pos, 0.8 + math.random() * 0.3, 0.6)
+		Sound.Dig(pos, mat, { size = radius })
 	end
 	if mine then
 		FX.Shake(t.Shake)
 		if radius >= 10 then FX.FovPunch(5) end
-		Sound.At("Break", pos, 1.3 - math.min(radius / 30, 0.6), 0.7)
+		-- свой удар уже прозвучал в момент касания; здесь — только бросок/чёрная дыра и осыпь больших воронок
+		if t.Style == "throw" or t.Style == "blackhole" or radius >= 8 then
+			Sound.Dig(pos, mat, { mine = true, size = radius })
+		end
 	else
 		local hrp = myHrp()
 		if hrp and radius >= 8 then

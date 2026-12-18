@@ -290,7 +290,10 @@ function Config.ProductByKey(key)
 end
 
 -- Звуки: встроенные в клиент Roblox. Замени на свои rbxassetid:// из Creator Store.
+-- Dig — звук копания. Пусто = мягкий «хруст земли», собранный из встроенного звука (Sound.Dig).
+-- Хочешь другой: Creator Store → Audio → поиск «dig dirt» / «shovel», скопируй ID → Dig = "rbxassetid://ID".
 Config.Sounds = {
+	Dig = "",
 	Hit = "rbxasset://sounds/collide.wav",
 	Break = "rbxasset://sounds/action_jump_land.mp3",
 	Collect = "rbxasset://sounds/electronicpingshort.wav",

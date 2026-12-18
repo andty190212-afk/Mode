@@ -207,7 +207,7 @@ local function strike(r)
 		M.LastDigFound = 0
 		local stones, value, mat = M.Dig(hit, r.def.DigRadius, r.def.Power, r.owner)
 		local color = deps.Loot.StoneLook(mat)
-		deps.remote:FireAllClients("hit", r.part, hit, r.def.DigRadius, color, stones)
+		deps.remote:FireAllClients("hit", r.part, hit, r.def.DigRadius, color, stones, mat)
 		local happy = (M.LastDigFound or 0) > 0
 		for _, m in ipairs(M.NodesInRadius(hit, r.def.DigRadius + 1)) do
 			if deps.damageNode(r.owner, m, r.def.NodeDamage, hit, r.def.ToolTier, true) then happy = true end
