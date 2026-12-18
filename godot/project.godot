@@ -1,0 +1,58 @@
+; Engine configuration file.
+; «Перетащи гору по одному камешку» — версия для ПК (Godot 4.3)
+
+config_version=5
+
+[application]
+
+config/name="Перетащи гору"
+config/description="Перенеси гору по одному камешку"
+config/version="0.1.0"
+run/main_scene="res://scenes/Main.tscn"
+config/features=PackedStringArray("4.3", "Forward Plus")
+config/icon="res://icon.svg"
+boot_splash/bg_color=Color(0.09, 0.11, 0.14, 1)
+boot_splash/show_image=false
+
+[autoload]
+
+Config="*res://scripts/core/Config.gd"
+GameState="*res://scripts/core/GameState.gd"
+Sfx="*res://scripts/core/Sfx.gd"
+SteamService="*res://scripts/core/SteamService.gd"
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[physics]
+
+3d/default_gravity=90.0
+common/physics_ticks_per_second=60
+
+[layer_names]
+
+3d_physics/layer_1="terrain"
+3d_physics/layer_2="nodes"
+3d_physics/layer_3="player"
+3d_physics/layer_4="props"
+3d_physics/layer_5="pickups"
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/screen_space_aa=1
+lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+environment/defaults/default_clear_color=Color(0.55, 0.7, 0.85, 1)
+textures/canvas_textures/default_texture_filter=1
+
+[debug]
+
+gdscript/warnings/inference_on_variant=0
+gdscript/warnings/integer_division=0
+gdscript/warnings/narrowing_conversion=0
+gdscript/warnings/unused_parameter=0

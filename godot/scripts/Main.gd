@@ -1,0 +1,749 @@
+extends Node3D
+## Точка входа: собирает мир, гору, игрока, интерфейс; копание, продажа, сохранения, консоль.
+
+const MOUNTAIN_SAVE := "user://mountain.dat"
+
+var world: World
+var mountain: Mountain
+var player: Player
+var rig: CameraRig
+var fx: Fx
+var loot: Loot
+var pebbles: Pebbles
+var scanner: Scanner
+var hud: Hud
+var shop: Shop
+var pause_menu: PauseMenu
+var console: DevConsole
+var target_ring: MeshInstance3D
+var target_mat: StandardMaterial3D
+
+var ready_done := false
+var lmb_held := false
+var next_dig := 0.0
+var combo := 0
+var combo_t := 0.0
+var clang_t := 0.0
+var sell_t := 0.0
+var save_t := 0.0
+var shield_notified := false
+var far_notified := 0.0
+var laser: MeshInstance3D
+var laser_t := 0.0
+
+func _ready() -> void:
+	get_tree().auto_accept_quit = false
+	_setup_input()
+	hud = Hud.new()
+	add_child(hud)
+	# генерация после первого кадра, чтобы показать экран загрузки
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_build()
+
+func _setup_input() -> void:
+	var map := {
+		"move_forward": [KEY_W, KEY_UP], "move_back": [KEY_S, KEY_DOWN],
+		"move_left": [KEY_A], "move_right": [KEY_D],
+		"cam_left": [KEY_LEFT], "cam_right": [KEY_RIGHT],
+		"jump": [KEY_SPACE], "pickup": [KEY_F], "shop": [KEY_B], "detector": [KEY_Q], "scan": [KEY_E],
+		"help": [KEY_H], "menu": [KEY_ESCAPE], "console": [KEY_F1, KEY_QUOTELEFT], "fullscreen": [KEY_F11],
+	}
+	for action in map.keys():
+		if not InputMap.has_action(action):
+			InputMap.add_action(action)
+		for k in map[action]:
+			var ev := InputEventKey.new()
+			ev.physical_keycode = k   # физические клавиши: работает и на русской раскладке
+			InputMap.action_add_event(action, ev)
+
+func _build() -> void:
+	var t0 := Time.get_ticks_msec()
+	fx = Fx.new()
+	add_child(fx)
+	world = World.new()
+	add_child(world)
+	mountain = Mountain.new()
+	add_child(mountain)
+	pebbles = Pebbles.new()
+	add_child(pebbles)
+	mountain.pebbles = pebbles
+	pebbles.mountain = mountain
+	pebbles.world = world
+	pebbles.fx = fx
+	world.build(Config.biome_for(1))
+	var loaded := _load_mountain()
+	if not loaded:
+		mountain.generate(1, randi() % 100000 + 1)
+		pebbles.setup()
+	world.apply_biome(mountain.biome)
+	world.apply_quality(int(GameState.setting("quality")))
+	loot = Loot.new()
+	add_child(loot)
+	pebbles.loot = loot
+	player = Player.new()
+	add_child(player)
+	player.global_position = Config.mountain["spawn_pos"] + Vector3(0, 1, 0)
+	player.target_yaw = 0.25
+	player.face_yaw = player.target_yaw
+	loot.player = player
+	pebbles.player = player
+	rig = CameraRig.new()
+	add_child(rig)
+	rig.target = player
+	rig.yaw = 0.25
+	rig.global_position = player.global_position + Vector3(0, 4, 0)
+	player.camera_rig = rig
+	fx.camera_rig = rig
+	rig.cam.make_current()
+	scanner = Scanner.new()
+	add_child(scanner)
+	scanner.mountain = mountain
+	scanner.player = player
+	scanner.fx = fx
+	_build_target_ring()
+	shop = Shop.new()
+	add_child(shop)
+	shop.bought.connect(_on_bought)
+	pause_menu = PauseMenu.new()
+	add_child(pause_menu)
+	pause_menu.quit_requested.connect(_save_and_quit)
+	pause_menu.quality_changed.connect(func(q): world.apply_quality(q))
+	pause_menu.apply_fullscreen()
+	console = DevConsole.new()
+	add_child(console)
+	console.command.connect(_on_command)
+	hud.button.connect(_on_hud_button)
+	loot.collected.connect(_on_collected)
+	loot.bag_full.connect(_on_bag_full)
+	GameState.bag_changed.connect(func(c, cap): player.update_bag_fill(c / maxf(cap, 1.0)))
+	player.update_bag_fill(GameState.bag_count() / maxf(GameState.capacity(), 1.0))
+	_update_hall_board()
+	Sfx.start_ambience()
+	ready_done = true
+	hud.hide_loading()
+	if GameState.data["play_time"] < 5.0:
+		hud.toggle_help()
+	print("Мир готов за %d мс" % (Time.get_ticks_msec() - t0))
+	_auto_run()
+
+## Автозапуск для проверки: godot -- --shot=путь.png --scenario=dig
+func _auto_run() -> void:
+	var shot := ""
+	var scenario := ""
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shot="):
+			shot = a.substr(7)
+		elif a.begins_with("--scenario="):
+			scenario = a.substr(11)
+	if shot == "" and scenario == "":
+		return
+	hud.help_panel.visible = false
+	await get_tree().create_timer(1.0).timeout
+	match scenario:
+		"dig", "pebble":
+			player.global_position = Vector3(20, 0, mountain.R - 6.0)
+			player.global_position.y = maxf(mountain.terrain.surface_y(20, mountain.R - 6.0), 0.0) + 1.0
+			rig.yaw = 0.3
+			rig.pitch = -0.3
+			rig.want_distance = 18.0
+			GameState.data["tool_tier"] = 4 if scenario == "dig" else 6
+			player.refresh_tool()
+			await get_tree().create_timer(0.8).timeout
+			for i in 14:
+				var hit := _ray_from_screen(get_viewport().get_visible_rect().size * Vector2(0.5, 0.42))
+				if not hit.is_empty():
+					next_dig = 0.0
+					_try_dig(hit)
+				await get_tree().create_timer(0.3).timeout
+			if scenario == "pebble":
+				pebbles.toggle_detector()
+		"shop":
+			shop.toggle()
+		"top":
+			player.global_position = Vector3(0, mountain.terrain.surface_y(0, 0) + 1.0, 0)
+			rig.want_distance = 40.0
+			rig.pitch = -0.5
+	await get_tree().create_timer(1.5).timeout
+	if shot != "":
+		var img := get_viewport().get_texture().get_image()
+		img.save_png(shot)
+		print("SHOT ", shot)
+	get_tree().quit()
+
+func _build_target_ring() -> void:
+	target_ring = MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.85
+	tm.outer_radius = 1.0
+	tm.rings = 32
+	tm.ring_segments = 4
+	target_ring.mesh = tm
+	target_mat = Models.glow_mat(Color(1, 1, 1), 1.5, 0.75)
+	target_mat.no_depth_test = true
+	target_ring.material_override = target_mat
+	target_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(target_ring)
+	target_ring.visible = false
+
+# ----------------------------------------------------------------------
+# Ввод
+# ----------------------------------------------------------------------
+func _unhandled_input(event: InputEvent) -> void:
+	if not ready_done:
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		lmb_held = event.pressed and not _ui_blocking()
+	if event.is_action_pressed("console"):
+		console.toggle()
+		get_viewport().set_input_as_handled()
+		return
+	if console.is_open():
+		return
+	if event.is_action_pressed("menu"):
+		if shop.is_open():
+			shop.toggle()
+		elif hud.help_panel.visible:
+			hud.toggle_help()
+		else:
+			rig.release_mouse()
+			pause_menu.toggle()
+	elif event.is_action_pressed("fullscreen"):
+		GameState.set_setting("fullscreen", not GameState.setting("fullscreen"))
+		pause_menu.apply_fullscreen()
+	if pause_menu.is_open():
+		return
+	if event.is_action_pressed("shop"):
+		Sfx.play("click")
+		shop.toggle()
+	elif event.is_action_pressed("help"):
+		hud.toggle_help()
+	elif event.is_action_pressed("detector"):
+		pebbles.toggle_detector()
+	elif event.is_action_pressed("scan"):
+		scanner.scan()
+	elif event.is_action_pressed("pickup"):
+		if not pebbles.try_pickup():
+			pass
+
+func _input(event: InputEvent) -> void:
+	# отпускание ЛКМ ловим всегда (даже над интерфейсом)
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		lmb_held = false
+
+func _ui_blocking() -> bool:
+	return shop.is_open() or pause_menu.is_open() or console.is_open() or hud.any_window_open()
+
+func _on_hud_button(action: String) -> void:
+	match action:
+		"shop": shop.toggle()
+		"detector": pebbles.toggle_detector()
+		"scan": scanner.scan()
+		"help": hud.toggle_help()
+		"menu": pause_menu.toggle()
+
+# ----------------------------------------------------------------------
+# Кадр
+# ----------------------------------------------------------------------
+func _process(delta: float) -> void:
+	if not ready_done:
+		return
+	player.input_enabled = not console.is_open()
+	var aim := _mouse_ray()
+	_update_target(aim)
+	if lmb_held and not _ui_blocking():
+		_try_dig(aim)
+	if Time.get_ticks_msec() / 1000.0 - combo_t > Config.combo["window"]:
+		combo = 0
+	# продажа у переработчика
+	sell_t -= delta
+	if sell_t <= 0.0 and world.near_processor(player.global_position) and GameState.bag_count() > 0.0:
+		sell_t = 0.4
+		_sell()
+	# сохранение мира раз в минуту
+	save_t += delta
+	if save_t > 60.0:
+		save_t = 0.0
+		_save_mountain()
+	world.set_site_progress(mountain.move_progress())
+	if mountain.move_progress() >= 1.0 and not shield_notified:
+		shield_notified = true
+		Sfx.play("fanfare")
+		GameState.notify.emit("Гора перенесена на нужный процент! Сердце горы и переезд появятся в следующем обновлении игры.", Color8(255, 150, 170))
+	if laser_t > 0.0:
+		laser_t -= delta
+		if laser_t <= 0.0 and laser:
+			laser.visible = false
+	var prompt := ""
+	if not player.carrying and pebbles.nearest_pickup(player.global_position + Vector3(0, 1.5, 0)) >= 0:
+		prompt = "F — подобрать камешек"
+	elif world.near_processor(player.global_position) and GameState.bag_count() <= 0.0:
+		prompt = "Переработчик: принеси камни"
+	elif player.global_position.distance_to(Vector3(62, 0, 128)) < 12.0:
+		prompt = "B — открыть лавку"
+	hud.update_hud(delta, {
+		"number": mountain.number, "biome": mountain.biome["name"], "move": mountain.move_progress(),
+		"goal": Config.move_goal_for(mountain.number), "pebble": pebbles.state, "combo": combo, "prompt": prompt,
+		"detector_on": pebbles.detector_on, "signal": pebbles.signal_strength, "signal_real": pebbles.signal_real,
+		"detector_name": pebbles.detector_def()["name"], "scan_cd": scanner.cooldown_left,
+	})
+
+## Луч из камеры через курсор: {position, normal, collider} или пусто
+func _mouse_ray() -> Dictionary:
+	if rig.rotating:
+		var c := get_viewport().get_visible_rect().size * 0.5
+		return _ray_from_screen(c)
+	return _ray_from_screen(get_viewport().get_mouse_position())
+
+func _ray_from_screen(sp: Vector2) -> Dictionary:
+	var cam := rig.cam
+	var from := cam.project_ray_origin(sp)
+	var dir := cam.project_ray_normal(sp)
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * 400.0, 1 | 2 | 8)
+	return get_world_3d().direct_space_state.intersect_ray(q)
+
+func _aim_kind(hit: Dictionary) -> String:
+	if hit.is_empty():
+		return ""
+	var col: Object = hit["collider"]
+	if col is OreNode:
+		return "node"
+	if col is StaticBody3D and col.has_meta("weak"):
+		return "weak"
+	if col is StaticBody3D and col.get_parent() is VoxelTerrain and mountain.in_dig_zone(hit["position"]):
+		return "terrain"
+	return ""
+
+func _update_target(hit: Dictionary) -> void:
+	var kind := _aim_kind(hit)
+	if kind == "" or _ui_blocking():
+		target_ring.visible = false
+		return
+	var pos: Vector3 = hit["position"]
+	var n: Vector3 = hit["normal"]
+	var tool := GameState.tool()
+	var in_range := _dist_to_player(pos) <= float(tool["range"]) + 2.0
+	var col := Color(1, 1, 1)
+	if not in_range:
+		col = Color(1, 0.35, 0.3)
+	elif kind == "node" and GameState.data["tool_tier"] < (hit["collider"] as OreNode).min_tier:
+		col = Color(1, 0.6, 0.2)
+	elif kind == "weak":
+		col = Color(1, 0.85, 0.3)
+	target_mat.albedo_color = Color(col, 0.75)
+	target_mat.emission = col
+	target_ring.visible = true
+	target_ring.global_position = pos + n * 0.15
+	var r: float = tool["dig_radius"] if kind != "node" else 1.2
+	target_ring.scale = Vector3.ONE * maxf(r, 1.0)
+	var up := n
+	var side := Vector3.RIGHT if absf(up.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
+	var fwd := up.cross(side).normalized()
+	target_ring.global_basis = Basis(up.cross(fwd).normalized(), up, fwd).scaled(Vector3.ONE * maxf(r, 1.0))
+
+func _dist_to_player(p: Vector3) -> float:
+	return p.distance_to(player.global_position + Vector3(0, 2.5, 0))
+
+# ----------------------------------------------------------------------
+# Копание
+# ----------------------------------------------------------------------
+func _try_dig(hit: Dictionary) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	if now < next_dig:
+		return
+	var kind := _aim_kind(hit)
+	if kind == "":
+		return
+	var tool := GameState.tool()
+	var pos: Vector3 = hit["position"]
+	if _dist_to_player(pos) > float(tool["range"]) + 2.0:
+		if now - far_notified > 2.0:
+			far_notified = now
+			GameState.notify.emit("Далеко! Подойди ближе (дальность инструмента %d)" % int(tool["range"]), Color8(255, 170, 150))
+		return
+	next_dig = now + float(tool["cooldown"])
+	if now - combo_t <= Config.combo["window"]:
+		combo += 1
+	else:
+		combo = 1
+	combo_t = now
+	if combo > GameState.data["best_combo"]:
+		GameState.data["best_combo"] = combo
+	var mult: float = 1.0 + minf(combo, Config.combo["max"]) * Config.combo["bonus_per_hit"]
+	var style: String = tool["style"]
+	player.swing(style, pos, float(tool["cooldown"]))
+	var target: Object = hit["collider"]
+	var normal: Vector3 = hit["normal"]
+	var delay: float = tool.get("delay", player.swing_len * player.impact_fraction(style))
+	if style == "throw":
+		_throw_dynamite(pos, delay)
+	elif style == "blackhole":
+		_black_hole_fx(pos, delay)
+	elif style == "beam":
+		_laser_fx(pos)
+	elif style == "gravity":
+		fx.ring(pos, tool["dig_radius"], Color8(255, 170, 60), 0.6)
+	if style in ["chop", "slam", "punch"]:
+		Sfx.play("whoosh", player.global_position, -14.0, randf_range(1.2, 1.5))
+	if delay <= 0.02:
+		_apply_hit(kind, target, pos, normal, mult)
+	else:
+		get_tree().create_timer(delay).timeout.connect(func(): _apply_hit(kind, target, pos, normal, mult))
+
+func _apply_hit(kind: String, target: Object, pos: Vector3, normal: Vector3, mult: float) -> void:
+	var tool := GameState.tool()
+	var tier: int = GameState.data["tool_tier"]
+	if kind == "node":
+		if is_instance_valid(target) and not (target as Node).is_queued_for_deletion():
+			_hit_node(target as OreNode, float(tool["node_damage"]) * mult, tier, pos, false)
+		return
+	var radius: float = tool["dig_radius"]
+	var power: float = tool["power"] * mult
+	var crit := false
+	if kind == "weak" and is_instance_valid(target):
+		radius += 6.0
+		power = power * 2.5 + 1.0
+		(target as Node).queue_free()
+		crit = true
+	var res := mountain.dig(pos, radius, power)
+	var stones: float = res["stones"]
+	var mat: int = res["mat"]
+	var color: Color = mountain.terrain.palette[mat] if mat > 0 else Color8(130, 120, 110)
+	if mat == 1 or mat == 2:
+		color = mountain.terrain.palette[3]  # трава → земля
+	var shake: float = tool["shake"]
+	var style: String = tool["style"]
+	# звук и эффекты
+	if stones > 0.0:
+		var pitch := clampf(1.25 - radius * 0.04, 0.55, 1.2) * randf_range(0.92, 1.08)
+		var hard: float = Config.materials[mat]["hardness"]
+		if hard >= 1.5:
+			Sfx.play("hit", pos, -6.0 + minf(radius, 8.0), pitch * 1.1, 0.05)
+		Sfx.play("dig", pos, -3.0 + minf(radius * 0.8, 9.0), pitch, 0.03)
+		fx.dust(pos + normal * 0.5, color, radius)
+	if style == "throw" or style == "blackhole":
+		Sfx.play("boom", pos, 4.0, 1.0 if style == "throw" else 0.7)
+		fx.flash(pos + normal * 2.0, Color8(255, 190, 120) if style == "throw" else Color8(170, 80, 255), 8.0, radius * 4.0, 0.5)
+		fx.ring(pos + normal * 0.5, radius * 1.4, Color8(255, 210, 150), 0.6)
+	if crit:
+		Sfx.play("crystal", pos, 0.0, 0.8)
+		fx.sparks(pos, Color8(255, 210, 80), 30)
+		GameState.notify.emit("ТРЕЩИНА! Воронка шире, камней ×1.5", Color8(255, 210, 90))
+	fx.shake(shake * (0.6 if style != "rapid" else 0.25))
+	if stones > 0.0:
+		var value: float = res["value"] * Config.world_value(mountain.number)
+		if crit:
+			stones *= 1.5
+			value *= 1.5
+		GameState.data["total_stones"] += stones
+		GameState.unlock("FIRST_STONE")
+		if GameState.data["total_stones"] >= 10000:
+			GameState.unlock("STONES_10K")
+		if tool.get("direct", false):
+			loot.direct(pos, stones, value, color)
+		else:
+			var push := player.global_position - pos
+			push.y = 0
+			push = push.normalized() if push.length() > 0.1 else Vector3.ZERO
+			if not loot.spawn(pos + push * 1.5 + normal * 1.0, push, stones, value, color):
+				loot.direct(pos, stones, value, color)
+	# широкий удар задевает руды
+	if radius >= 5.0:
+		for n in mountain.nodes_in_radius(pos, radius):
+			_hit_node(n, float(tool["node_damage"]) * mult * 0.5, tier, n.global_position, true)
+
+func _hit_node(node: OreNode, dmg: float, tier: int, pos: Vector3, silent: bool) -> void:
+	var r := node.damage(dmg, tier, silent)
+	match r:
+		"clang":
+			if silent:
+				return
+			Sfx.play("clang", pos, -2.0)
+			fx.sparks(pos, Color8(255, 230, 160), 18)
+			var now := Time.get_ticks_msec() / 1000.0
+			if now - clang_t > 1.2:
+				clang_t = now
+				GameState.notify.emit("Дзынь! %s не поддаётся. Нужен: %s" % [node.ore_name, Config.tool_def(node.min_tier)["name"]], Color8(255, 160, 140))
+		"hit":
+			Sfx.play("hit", pos, -2.0, randf_range(1.1, 1.3))
+			fx.sparks(pos, Color(node.def["color"]).lightened(0.3), 8)
+		"broken":
+			_break_node(node)
+
+func _break_node(node: OreNode) -> void:
+	var pos := node.global_position
+	var def := node.def
+	var c: Color = def["color"]
+	var wv := Config.world_value(mountain.number)
+	var gems: int = def["gems"]
+	var each: float = float(def["value"]) * wv
+	for i in gems:
+		if not loot.spawn(pos, Vector3.ZERO, 1.0, each, c, node.ore_name, c, 1):
+			loot.direct(pos, 1.0, each, c)
+	Sfx.play("crystal", pos, 0.0)
+	Sfx.play("hit", pos, 0.0, 0.8)
+	fx.gem_burst(pos, c)
+	fx.flash(pos, c, 4.0, 14.0, 0.5)
+	fx.shake(0.15)
+	GameState.data["ores_broken"] += 1
+	GameState.unlock("FIRST_ORE")
+	GameState.notify.emit("%s! Самоцветы: %d × %s" % [node.ore_name, gems, Config.fmt(each)], c.lightened(0.3))
+	mountain.broken_nodes[node.node_id] = true
+	node.queue_free()
+
+func _throw_dynamite(target: Vector3, time: float) -> void:
+	var d := Node3D.new()
+	add_child(d)
+	var red := Models.mat(Color8(210, 40, 35), 0.6)
+	for i in 3:
+		Models.cyl(d, 0.2, 0.2, 1.2, Color.WHITE, Vector3(-0.22 + i * 0.22, 0, 0), Vector3.ZERO, 8, red)
+	Models.ball(d, 0.12, Color.WHITE, Vector3(0, 0.75, 0), 6, Models.glow_mat(Color8(255, 200, 80), 6.0))
+	var from := player.hand_r.global_position
+	d.global_position = from
+	Sfx.play("whoosh", from, -4.0, 0.8)
+	var mid := from.lerp(target, 0.5) + Vector3(0, 6.0 + from.distance_to(target) * 0.15, 0)
+	var tw := create_tween()
+	tw.tween_method(func(t: float):
+		if is_instance_valid(d):
+			d.global_position = from.lerp(mid, t).lerp(mid.lerp(target, t), t)
+			d.rotation = Vector3(t * 9.0, t * 4.0, 0)
+	, 0.0, 1.0, time * 0.95)
+	tw.tween_callback(d.queue_free)
+
+func _black_hole_fx(target: Vector3, time: float) -> void:
+	var b := Models.ball(self, 1.0, Color.BLACK, Vector3.ZERO, 16, Models.mat(Color(0.02, 0, 0.05), 0.1))
+	b.global_position = target + Vector3(0, 2, 0)
+	b.scale = Vector3.ONE * 0.2
+	var ring := Models.torus(b, 1.1, 1.5, Color.WHITE, Vector3.ZERO, Vector3(0.4, 0, 0), Models.glow_mat(Color8(170, 80, 255), 4.0, 0.9))
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var tw := create_tween()
+	tw.tween_property(b, "scale", Vector3.ONE * 5.0, time * 0.75).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(b, "rotation:y", TAU * 2.0, time)
+	tw.tween_property(b, "scale", Vector3.ONE * 0.05, time * 0.25).set_ease(Tween.EASE_IN)
+	tw.tween_callback(b.queue_free)
+
+func _laser_fx(target: Vector3) -> void:
+	if laser == null:
+		laser = MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.12
+		cm.bottom_radius = 0.12
+		cm.height = 1.0
+		cm.radial_segments = 6
+		laser.mesh = cm
+		laser.material_override = Models.glow_mat(Color8(90, 230, 255), 6.0, 0.9)
+		laser.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(laser)
+	var from := player.hand_r.global_position + (target - player.hand_r.global_position).normalized() * 1.5
+	var mid := (from + target) * 0.5
+	var length := from.distance_to(target)
+	laser.visible = true
+	laser.global_position = mid
+	var dir := (target - from).normalized()
+	var side := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
+	var x := dir.cross(side).normalized()
+	laser.global_basis = Basis(x, dir, x.cross(dir)).scaled(Vector3(1, length, 1))
+	laser_t = 0.15
+	fx.sparks(target, Color8(150, 240, 255), 6)
+	Sfx.play("beep", target, -14.0, 2.2, 0.08)
+
+# ----------------------------------------------------------------------
+# Камни, продажа
+# ----------------------------------------------------------------------
+func _on_collected(stones: float, gem: bool) -> void:
+	Sfx.play("pop", null, -10.0 if not gem else -4.0, randf_range(0.95, 1.15) * (1.4 if gem else 1.0), 0.04)
+
+func _on_bag_full() -> void:
+	hud.flash_bag_full()
+	GameState.notify.emit("Рюкзак полон! Неси камни в переработчик", Color8(255, 170, 120))
+	Sfx.play("error", null, -10.0)
+
+func _sell() -> void:
+	var r := GameState.empty_bag()
+	var stones: float = r[0]
+	var value: float = r[1]
+	var coins := floorf(value * GameState.multiplier())
+	GameState.add_coins(coins)
+	GameState.data["sells"] += 1
+	GameState.unlock("FIRST_SELL")
+	mountain.delivered += stones
+	var hopper := world.processor_intake + Vector3(0, 7.0, 0)
+	for i in clampi(int(ceil(stones / 15.0)), 2, 10):
+		var delay := i * 0.05
+		get_tree().create_timer(delay).timeout.connect(func():
+			loot.fly_visual(player.global_position + Vector3(0, 3.5, 0), hopper, Color8(140, 125, 110), 1.0, 0.5))
+	Sfx.play("sell", null, -2.0)
+	fx.float_text(player.global_position + Vector3(0, 6.5, 0), "+%s" % Config.fmt(coins), Color8(255, 215, 80), 96)
+	fx.sparks(hopper, Color8(255, 210, 80), 16)
+	GameState.notify.emit("Сдано %s камней: +%s монет" % [Config.fmt(stones), Config.fmt(coins)], Color8(255, 220, 110))
+	GameState.save_game()
+
+func _on_bought(kind: String, tier: int) -> void:
+	match kind:
+		"tool":
+			player.refresh_tool()
+			GameState.notify.emit("Новый инструмент: %s!" % Config.tool_def(tier)["name"], Color8(150, 230, 150))
+			fx.sparks(player.global_position + Vector3(0, 3, 0), Color8(255, 230, 120), 20)
+		"bag":
+			player.refresh_bag()
+			player.update_bag_fill(GameState.bag_count() / maxf(GameState.capacity(), 1.0))
+			GameState.notify.emit("Теперь у тебя: %s" % Config.bag_def(tier)["name"], Color8(150, 230, 150))
+		"detector":
+			if pebbles.detector_on:
+				player.set_detector(true)
+			GameState.notify.emit("Куплен %s" % Config.detector[tier - 1]["name"], Color8(150, 230, 150))
+		"scanner":
+			GameState.notify.emit("Новый сканер: %s" % Config.scanner[tier - 1]["name"], Color8(150, 230, 150))
+		_:
+			GameState.notify.emit("Улучшение куплено!", Color8(150, 230, 150))
+
+func _update_hall_board() -> void:
+	var d := GameState.data
+	var best: float = d["best_pebble_time"]
+	var t := "—" if best <= 0.0 else "%d:%02d" % [int(best) / 60, int(best) % 60]
+	world.set_hall_text("Камешков найдено: %d\nЛучшее время: %s" % [d["pebbles_found"], t])
+
+# ----------------------------------------------------------------------
+# Сохранение мира
+# ----------------------------------------------------------------------
+func _save_mountain() -> void:
+	if not mountain:
+		return
+	var f := FileAccess.open(MOUNTAIN_SAVE + ".tmp", FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_var({"version": 1, "mountain": mountain.export_state(), "pebbles": pebbles.export_state()})
+	f.close()
+	var dir := DirAccess.open("user://")
+	dir.remove("mountain.dat")
+	dir.rename("mountain.dat.tmp", "mountain.dat")
+	_update_hall_board()
+
+func _load_mountain() -> bool:
+	if not FileAccess.file_exists(MOUNTAIN_SAVE):
+		return false
+	var f := FileAccess.open(MOUNTAIN_SAVE, FileAccess.READ)
+	if f == null:
+		return false
+	var d = f.get_var()
+	f.close()
+	if typeof(d) != TYPE_DICTIONARY or not d.has("mountain"):
+		return false
+	mountain.import_state(d["mountain"])
+	pebbles.import_state(d.get("pebbles", {}))
+	if pebbles.state == "none" and pebbles.hidden.is_empty() and pebbles.pickups.is_empty():
+		pebbles.setup()
+	shield_notified = mountain.move_progress() >= 1.0
+	return true
+
+func save_all() -> void:
+	GameState.save_game()
+	_save_mountain()
+
+func _save_and_quit() -> void:
+	save_all()
+	get_tree().quit()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if ready_done:
+			save_all()
+		get_tree().quit()
+
+# ----------------------------------------------------------------------
+# Консоль разработчика
+# ----------------------------------------------------------------------
+func _on_command(text: String) -> void:
+	var parts := text.split(" ", false)
+	var cmd := parts[0].to_lower()
+	var arg := parts[1] if parts.size() > 1 else ""
+	var out := ""
+	match cmd:
+		"help":
+			out = "coins N · tool N · bag N · magnet N · speed N · detector N · scanner N · maxall\n" + \
+				"tp hall|processor|mountain|top|pebble · pebble (где настоящий) · move P (0..1)\n" + \
+				"weak (трещина) · newmountain · fps · save · reset yes"
+		"coins", "give":
+			GameState.add_coins(float(arg) if arg != "" else 100000.0)
+			out = "Монеты: %s" % Config.fmt(GameState.coins())
+		"tool", "bag", "magnet", "detector", "scanner":
+			var key: String = {"tool": "tool_tier", "bag": "bag_tier", "magnet": "magnet_level", "detector": "detector_tier", "scanner": "scanner_tier"}[cmd]
+			var maxv: int = {"tool": Config.tools.size(), "bag": Config.bags.size(), "magnet": Config.magnet.size(), "detector": Config.detector.size(), "scanner": Config.scanner.size()}[cmd]
+			GameState.data[key] = clampi(int(arg), 1, maxv)
+			_refresh_all()
+			out = "%s = %d" % [key, GameState.data[key]]
+		"speed":
+			GameState.data["speed_level"] = clampi(int(arg), 0, Config.speed["max_level"])
+			out = "Скорость: %d" % GameState.walk_speed()
+		"maxall":
+			GameState.data["tool_tier"] = Config.tools.size()
+			GameState.data["bag_tier"] = Config.bags.size()
+			GameState.data["magnet_level"] = Config.magnet.size()
+			GameState.data["detector_tier"] = Config.detector.size()
+			GameState.data["scanner_tier"] = Config.scanner.size()
+			GameState.data["speed_level"] = Config.speed["max_level"]
+			_refresh_all()
+			out = "Всё на максимум"
+		"tp":
+			var p := Vector3.ZERO
+			match arg:
+				"hall": p = Config.pebble["hall_pos"] + Vector3(0, 2, 14)
+				"processor": p = world.processor_intake + Vector3(0, 1, -4)
+				"mountain": p = Vector3(0, 0, mountain.R + 6.0)
+				"top": p = Vector3(0, mountain.terrain.surface_y(0, 0) + 2.0, 0)
+				"pebble":
+					for h in pebbles.hidden:
+						if h["real"]:
+							p = Vector3(h["pos"].x, mountain.terrain.surface_y(h["pos"].x, h["pos"].z) + 2.0, h["pos"].z)
+					for pk in pebbles.pickups:
+						if pk["real"]:
+							p = pk["node"].global_position + Vector3(2, 1, 0)
+				_: p = Config.mountain["spawn_pos"]
+			player.global_position = p
+			player.velocity = Vector3.ZERO
+			out = "Телепорт: %s" % str(p.round())
+		"pebble":
+			for h in pebbles.hidden:
+				if h["real"]:
+					out = "Настоящий камешек: %s (глубина %.0f)" % [str(h["pos"].round()), mountain.terrain.surface_y(h["pos"].x, h["pos"].z) - h["pos"].y]
+			if out == "":
+				out = "Состояние камешка: %s" % pebbles.state
+		"move":
+			mountain.delivered = mountain.move_goal_stones() * clampf(float(arg), 0.0, 1.0)
+			out = "Переезд: %d%%" % int(mountain.move_progress() * 100.0)
+		"weak":
+			out = "Трещина: %s" % ("есть" if mountain.spawn_weak_point() else "не нашлось места")
+		"newmountain":
+			loot.clear()
+			mountain.generate(mountain.number, randi() % 100000 + 1)
+			pebbles.setup()
+			world.set_trophy(false)
+			shield_notified = false
+			player.global_position = Config.mountain["spawn_pos"] + Vector3(0, 1, 0)
+			out = "Новая гора №%d" % mountain.number
+		"fps":
+			hud.fps_lbl.visible = not hud.fps_lbl.visible
+			out = "FPS: %s" % ("вкл" if hud.fps_lbl.visible else "выкл")
+		"save":
+			save_all()
+			out = "Сохранено в %s" % ProjectSettings.globalize_path("user://")
+		"reset":
+			if arg == "yes":
+				GameState.reset_progress()
+				DirAccess.open("user://").remove("mountain.dat")
+				_refresh_all()
+				out = "Прогресс сброшен. Перезапусти игру, чтобы вырастить новую гору."
+			else:
+				out = "Чтобы сбросить прогресс, напиши: reset yes"
+		_:
+			out = "Неизвестная команда. help — список"
+	console.print_line(out)
+
+func _refresh_all() -> void:
+	player.refresh_tool()
+	player.refresh_bag()
+	if pebbles.detector_on:
+		player.set_detector(true)
+	GameState.coins_changed.emit(GameState.coins())
+	GameState.bag_changed.emit(GameState.bag_count(), GameState.capacity())
+	GameState.upgrades_changed.emit()

@@ -1,0 +1,196 @@
+extends Node
+## Автотесты логики (headless): godot --headless --path . res://tests/test_game.tscn
+## Проверяют копание, камни, рюкзак, продажу, магазин, руды, камешек, сохранения.
+
+var main: Node3D
+var fails := 0
+var passes := 0
+
+func check(cond: bool, what: String) -> void:
+	if cond:
+		passes += 1
+		print("  PASS ", what)
+	else:
+		fails += 1
+		print("  FAIL ", what)
+
+func wait(sec: float) -> void:
+	await get_tree().create_timer(sec).timeout
+
+func _ready() -> void:
+	# чистый прогресс для теста (в отдельной папке user:// тестов)
+	GameState.data = GameState.default_data()
+	GameState.loaded_ok = true
+	DirAccess.open("user://").remove("mountain.dat")
+	main = load("res://scenes/Main.tscn").instantiate()
+	add_child(main)
+	while not main.ready_done:
+		await get_tree().process_frame
+	main.hud.help_panel.visible = false
+	await _run()
+	print("TESTS DONE: %d passed, %d failed" % [passes, fails])
+	get_tree().quit(1 if fails > 0 else 0)
+
+func _surface_point(x: float, z: float) -> Vector3:
+	return Vector3(x, main.mountain.terrain.surface_y(x, z), z)
+
+func _run() -> void:
+	var m: Mountain = main.mountain
+	var p: Player = main.player
+	print("== Гора")
+	check(m.total_voxels > 1000.0, "гора сгенерирована (объём %.0f)" % m.total_voxels)
+	check(m.nodes_root.get_child_count() >= 70, "руды размещены (%d)" % m.nodes_root.get_child_count())
+	check(main.pebbles.hidden.size() >= 8, "камешки спрятаны (%d)" % main.pebbles.hidden.size())
+	var real_count := 0
+	for h in main.pebbles.hidden:
+		if h["real"]:
+			real_count += 1
+	check(real_count == 1, "ровно один настоящий камешек")
+
+	print("== Копание")
+	var sp := _surface_point(30, 30)
+	var before := m.terrain.surface_y(30, 30)
+	var res: Dictionary = {}
+	for i in 6:
+		res = m.dig(sp, 3.0, 1.0)
+	var after := m.terrain.surface_y(30, 30)
+	check(after < before - 1.0, "воронка появилась (%.1f → %.1f)" % [before, after])
+	check(m.mined_voxels > 0.0, "объём добычи учтён")
+	# удар руками: камни есть, но немного
+	var sp2 := _surface_point(-35, 20)
+	var r1: Dictionary = m.dig(sp2, 2.0, 0.35)
+	check(r1["stones"] > 0.2 and r1["stones"] < 6.0, "удар руками даёт немного камней (%.2f)" % r1["stones"])
+	# нельзя копать землю под горой
+	var rz: Dictionary = m.dig(Vector3(0, 0.2, m.R + 30.0), 3.0, 2.0)
+	check(rz["stones"] == 0.0, "вне горы не копается")
+
+	print("== Камни и рюкзак")
+	p.global_position = sp + Vector3(0, 2, 3)
+	p.velocity = Vector3.ZERO
+	GameState.data["bag_count"] = 0.0
+	GameState.data["bag_value"] = 0.0
+	main.loot.spawn(sp + Vector3(0, 2, 0), Vector3.ZERO, 5.0, 30.0, Color.GRAY)
+	await wait(2.0)
+	check(GameState.bag_count() > 4.9, "магнит собрал камни в рюкзак (%.1f)" % GameState.bag_count())
+	GameState.add_to_bag(1000.0, 1000.0)
+	check(absf(GameState.bag_count() - GameState.capacity()) < 0.01, "рюкзак не переполняется")
+
+	print("== Продажа")
+	var coins0 := GameState.coins()
+	var delivered0 := m.delivered
+	var bagv: float = GameState.data["bag_value"]
+	p.global_position = main.world.processor_intake + Vector3(0, 1, 0)
+	await wait(1.0)
+	check(GameState.bag_count() == 0.0, "рюкзак высыпан в переработчик")
+	check(absf(GameState.coins() - coins0 - floorf(bagv)) < 1.0, "монеты начислены (+%.0f)" % (GameState.coins() - coins0))
+	check(m.delivered > delivered0, "гора сдвинулась (перенесено %.0f камней)" % m.delivered)
+
+	print("== Магазин")
+	GameState.data["coins"] = 100.0
+	check(GameState.buy("tool", 3) != "", "нельзя купить через ступеньку")
+	check(GameState.buy("tool", 2) == "", "ложка куплена")
+	check(GameState.data["tool_tier"] == 2 and GameState.coins() == 40.0, "списано 60 монет")
+	check(GameState.buy("tool", 3) == "Не хватает монет", "на лопату не хватает")
+	GameState.data["coins"] = 1000.0
+	check(GameState.buy("bag", 2) == "", "мешок куплен")
+	check(GameState.capacity() == 45.0, "вместимость 45")
+	check(GameState.buy("magnet", 2) == "", "магнит куплен")
+	check(GameState.buy("speed", 1) == "" and GameState.walk_speed() == 18.0, "ботинки: скорость 18")
+
+	print("== Твёрдые руды")
+	var hard: OreNode = null
+	for n in m.nodes_root.get_children():
+		if n is OreNode and n.min_tier >= 3:
+			hard = n
+			break
+	if hard == null:
+		hard = OreNode.new()
+		m.nodes_root.add_child(hard)
+		hard.global_position = _surface_point(10, -10)
+		hard.setup("Изумруд", Config.ores["Изумруд"], 1, 999, RandomNumberGenerator.new())
+	var hp0 := hard.hp
+	check(hard.damage(100.0, 1) == "clang", "ложкой %s не расколоть (дзынь)" % hard.ore_name)
+	check(hard.hp == hp0, "HP не изменилось")
+	var ores0: int = GameState.data["ores_broken"]
+	var loot0: int = main.loot.count()
+	main._hit_node(hard, 9999.0, 6, hard.global_position, false)
+	await get_tree().process_frame
+	check(GameState.data["ores_broken"] == ores0 + 1, "руда расколота сильным инструментом")
+	check(main.loot.count() > loot0 or GameState.bag_count() > 0.0, "выпали самоцветы")
+
+	print("== Удар через Main (игрок, луч, кулдаун)")
+	GameState.data["tool_tier"] = 4
+	p.refresh_tool()
+	var tp := _surface_point(-20, -40)
+	p.global_position = tp + Vector3(0, 1, 6)
+	var mined0 := m.mined_voxels
+	main.next_dig = 0.0
+	main._try_dig({"position": tp, "normal": Vector3.UP, "collider": m.terrain.chunks.values()[0]["body"]})
+	await wait(0.6)
+	check(m.mined_voxels > mined0, "удар киркой выкопал воронку")
+
+	print("== ТОТ САМЫЙ камешек")
+	var real_pos := Vector3.ZERO
+	for h in main.pebbles.hidden:
+		if h["real"]:
+			real_pos = h["pos"]
+	var fake_pos := Vector3.ZERO
+	for h in main.pebbles.hidden:
+		if not h["real"]:
+			fake_pos = h["pos"]
+			break
+	# камнеискатель пищит рядом
+	main.pebbles.detector_on = true
+	p.global_position = real_pos + Vector3(0, 4, 0)
+	await wait(0.2)
+	check(main.pebbles.signal_strength > 0.5, "искатель ловит сигнал (%.2f)" % main.pebbles.signal_strength)
+	# подделка
+	m.dig(fake_pos, 3.0, 3.0)
+	check(main.pebbles.pickups.size() >= 1, "подделка откопана")
+	p.global_position = main.pebbles.pickups[0]["node"].global_position
+	var coins1 := GameState.coins()
+	var fakes0: int = GameState.data["fakes_found"]
+	main.pebbles.try_pickup()
+	check(GameState.data["fakes_found"] == fakes0 + 1 and GameState.coins() > coins1, "подделка дала утешительный приз")
+	# настоящий
+	m.dig(real_pos, 3.0, 3.0)
+	check(main.pebbles.state == "out", "настоящий камешек откопан")
+	var idx := -1
+	for i in main.pebbles.pickups.size():
+		if main.pebbles.pickups[i]["real"]:
+			idx = i
+	p.global_position = main.pebbles.pickups[idx]["node"].global_position
+	main.pebbles.try_pickup()
+	check(p.carrying and main.pebbles.state == "carried", "камешек над головой")
+	var move0 := m.move_progress()
+	var coins2 := GameState.coins()
+	p.global_position = Config.pebble["hall_pos"] + Vector3(0, 2, 3)
+	await wait(0.3)
+	check(main.pebbles.state == "delivered", "камешек доставлен в Зал славы")
+	check(GameState.coins() - coins2 >= 15000.0, "награда 15000+ (%.0f)" % (GameState.coins() - coins2))
+	check(m.move_progress() - move0 > 0.2, "гора сдвинулась на 25%% цели (%.2f → %.2f)" % [move0, m.move_progress()])
+	check(not p.carrying, "камешек больше не в руках")
+
+	print("== Сохранение")
+	GameState.data["coins"] = 12345.0
+	GameState.data["tool_tier"] = 5
+	check(GameState.save_game(), "прогресс записан")
+	GameState.data["coins"] = 0.0
+	GameState.load_game()
+	check(GameState.coins() == 12345.0 and GameState.data["tool_tier"] == 5, "прогресс прочитан")
+	var surf_before := m.terrain.surface_y(30, 30)
+	main._save_mountain()
+	var seed := m.seed_value
+	m.generate(1, seed)
+	check(m.terrain.surface_y(30, 30) > surf_before + 1.0, "после перегенерации воронки нет")
+	main._load_mountain()
+	check(absf(m.terrain.surface_y(30, 30) - surf_before) < 0.6, "воронка восстановлена из сохранения (%.1f / %.1f)" % [m.terrain.surface_y(30, 30), surf_before])
+	check(main.pebbles.state == "delivered", "состояние камешка восстановлено")
+
+	print("== Консоль")
+	main._on_command("coins 500")
+	check(GameState.coins() == 12845.0, "консоль: coins")
+	main._on_command("tool 11")
+	check(GameState.data["tool_tier"] == 11, "консоль: tool")
+	main._on_command("maxall")
+	check(GameState.data["bag_tier"] == Config.bags.size(), "консоль: maxall")
