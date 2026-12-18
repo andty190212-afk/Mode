@@ -55,7 +55,7 @@ func _setup_input() -> void:
 		"cam_left": [KEY_LEFT], "cam_right": [KEY_RIGHT],
 		"jump": [KEY_SPACE], "pickup": [KEY_F], "shop": [KEY_B], "detector": [KEY_Q], "scan": [KEY_E],
 		"help": [KEY_H], "menu": [KEY_ESCAPE], "console": [KEY_F1, KEY_QUOTELEFT], "fullscreen": [KEY_F11],
-		"view": [KEY_V], "crouch": [KEY_CTRL, KEY_C],
+		"view": [KEY_V], "crouch": [KEY_CTRL, KEY_C], "home": [KEY_T],
 	}
 	for action in map.keys():
 		if not InputMap.has_action(action):
@@ -258,6 +258,20 @@ func _auto_run() -> void:
 		"tp":
 			rig.set_first_person(false)
 			rig.pitch = -0.2
+		"tpwalk", "tpcrouch":
+			rig.set_first_person(false)
+			rig.pitch = -0.15
+			rig.yaw = 0.0
+			player.global_position = Vector3(0, 1, 200)
+			if scenario == "tpcrouch":
+				Input.action_press("crouch")
+				await get_tree().create_timer(0.6).timeout
+			else:
+				Input.action_press("move_forward")
+				await get_tree().create_timer(0.85).timeout
+			rig.yaw = PI * 0.75
+	if OS.get_cmdline_user_args().has("--lamp"):
+		player.toggle_headlamp()
 	if time_arg != "":
 		GameState.set_setting("day_cycle", 1 if time_arg == "day" else 0)
 		world.set_time_of_day(time_arg)
@@ -276,6 +290,28 @@ func _auto_run() -> void:
 		img.save_png(shot)
 		print("SHOT ", shot, " bag=", GameState.bag_count(), " loot=", loot.count(), " mined=", mountain.mined_voxels)
 	get_tree().quit()
+
+var home_cd_until := 0.0
+## Телепорт домой (T): к началу тропы у горы. С камешком в руках нельзя — его надо донести.
+func teleport_home() -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	if player.carrying:
+		GameState.notify.emit("С камешком телепорт не работает — неси его в Зал славы", Color8(255, 170, 140))
+		return
+	if now < home_cd_until:
+		GameState.notify.emit("Телепорт перезаряжается: %d с" % int(ceil(home_cd_until - now)), Color8(255, 200, 150))
+		return
+	home_cd_until = now + 15.0
+	var p: Vector3 = Config.mountain["spawn_pos"]
+	fx.flash(player.global_position + Vector3(0, 2, 0), Color8(140, 200, 255), 6.0, 10.0, 0.4)
+	fx.ring(player.global_position + Vector3(0, 0.3, 0), 4.0, Color8(140, 200, 255), 0.5)
+	player.global_position = p + Vector3(0, 2, 0)
+	player.velocity = Vector3.ZERO
+	player.cart_pos = player.global_position
+	rig.eye_y = player.global_position.y + CameraRig.EYE_HEIGHT
+	fx.ring(p + Vector3(0, 0.3, 0), 4.0, Color8(140, 200, 255), 0.6)
+	Sfx.play("whoosh", null, -2.0, 0.7)
+	GameState.notify.emit("Ты дома", Color8(150, 210, 255))
 
 func _build_target_ring() -> void:
 	target_ring = MeshInstance3D.new()
@@ -335,7 +371,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		scanner.scan()
 	elif event.is_action_pressed("pickup"):
 		if not pebbles.try_pickup():
-			pass
+			player.toggle_headlamp()
+	elif event.is_action_pressed("home"):
+		teleport_home()
 	elif event.is_action_pressed("view"):
 		rig.set_first_person(not rig.first_person)
 		GameState.set_setting("view", "fp" if rig.first_person else "tp")
@@ -420,7 +458,7 @@ func _process(delta: float) -> void:
 		"number": mountain.number, "biome": mountain.biome["name"], "move": mountain.move_progress(),
 		"goal": Config.move_goal_for(mountain.number), "pebble": pebbles.state, "combo": combo, "prompt": prompt,
 		"detector_on": pebbles.detector_on, "signal": pebbles.signal_strength, "signal_real": pebbles.signal_real,
-		"detector_name": pebbles.detector_def()["name"], "scan_cd": scanner.cooldown_left,
+		"detector_name": pebbles.detector_def()["name"], "detector_hint": pebbles.detector_hint(), "scan_cd": scanner.cooldown_left,
 		"aim_active": aim_kind != "" and not _ui_blocking(), "aim_color": target_mat.emission,
 		"yaw": rig.yaw, "player_pos": player.global_position, "markers": markers,
 	})

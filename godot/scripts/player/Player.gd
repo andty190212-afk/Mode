@@ -17,6 +17,15 @@ var leg_l: Node3D
 var leg_r: Node3D
 var hand_r: Node3D
 var hand_l: Node3D
+var knee_l: Node3D
+var knee_r: Node3D
+var elbow_l: Node3D
+var elbow_r: Node3D
+var lamp_mat: StandardMaterial3D
+var headlamp: SpotLight3D
+var lamp_on := false
+var land_squash := 0.0
+var idle_t := 0.0
 var tool_node: Node3D
 var detector_node: Node3D
 var pack_node: Node3D
@@ -90,20 +99,30 @@ func _build_model() -> void:
 	var hl := Models.ball(head, 0.78, Color.WHITE, Vector3(0, 1.3, 0), 10, helmet)
 	hl.scale = Vector3(1.0, 0.62, 1.05)
 	Models.cyl(head, 0.95, 0.95, 0.08, Color.WHITE, Vector3(0, 1.28, -0.05), Vector3.ZERO, 12, helmet)
-	Models.cyl(head, 0.16, 0.16, 0.18, Color.WHITE, Vector3(0, 1.55, -0.72), Vector3(PI / 2, 0, 0), 8, Models.glow_mat(Color8(255, 245, 200), 3.0))
-	# руки
-	arm_l = _limb(torso, Vector3(-1.3, 1.85, 0), Vector3(0.65, 1.9, 0.65), shirt, skin, 0.0)
-	arm_r = _limb(torso, Vector3(1.3, 1.85, 0), Vector3(0.65, 1.9, 0.65), shirt, skin, 0.0)
+	var hl_lamp_mat := Models.glow_mat(Color8(120, 118, 105), 1.0)
+	Models.cyl(head, 0.16, 0.16, 0.18, Color.WHITE, Vector3(0, 1.55, -0.72), Vector3(PI / 2, 0, 0), 8, hl_lamp_mat)
+	# руки: плечо → локоть → кисть
+	var al := _jointed(torso, Vector3(-1.3, 1.85, 0), 0.65, 0.95, 0.95, shirt, shirt, skin, 0.42, false)
+	arm_l = al[0]
+	elbow_l = al[1]
+	var ar := _jointed(torso, Vector3(1.3, 1.85, 0), 0.65, 0.95, 0.95, shirt, shirt, skin, 0.42, false)
+	arm_r = ar[0]
+	elbow_r = ar[1]
 	hand_r = Node3D.new()
-	hand_r.position = Vector3(0, -1.9, 0)
-	arm_r.add_child(hand_r)
+	hand_r.position = Vector3(0, -0.95, 0)
+	elbow_r.add_child(hand_r)
 	hand_l = Node3D.new()
-	hand_l.position = Vector3(0, -1.9, 0)
-	arm_l.add_child(hand_l)
-	# ноги
-	leg_l = _limb(model, Vector3(-0.5, 2.0, 0), Vector3(0.85, 2.0, 0.85), pants, boots, 0.4)
-	leg_r = _limb(model, Vector3(0.5, 2.0, 0), Vector3(0.85, 2.0, 0.85), pants, boots, 0.4)
+	hand_l.position = Vector3(0, -0.95, 0)
+	elbow_l.add_child(hand_l)
+	# ноги: бедро → колено → ботинок
+	var ll := _jointed(model, Vector3(-0.5, 2.0, 0), 0.85, 1.0, 1.0, pants, pants, boots, 0.4, true)
+	leg_l = ll[0]
+	knee_l = ll[1]
+	var lr := _jointed(model, Vector3(0.5, 2.0, 0), 0.85, 1.0, 1.0, pants, pants, boots, 0.4, true)
+	leg_r = lr[0]
+	knee_r = lr[1]
 	_body_layer(model)
+	lamp_mat = hl_lamp_mat
 
 ## Тело — на отдельном слое: в виде от 1-го лица камера его не рисует, но тень остаётся
 func _body_layer(n: Node) -> void:
@@ -117,6 +136,58 @@ func _body_layer(n: Node) -> void:
 func on_view_changed(first_person: bool) -> void:
 	if viewmodel:
 		viewmodel.visible = first_person
+
+## Конечность из двух сегментов с суставом посередине: [верхний шарнир, нижний шарнир]
+func _jointed(parent: Node3D, pivot: Vector3, w: float, l1: float, l2: float, m1: Material, m2: Material, end_mat: Material, end_len: float, foot: bool) -> Array:
+	var p := Node3D.new()
+	p.position = pivot
+	parent.add_child(p)
+	Models.box(p, Vector3(w, l1 + 0.06, w), Color.WHITE, Vector3(0, -l1 * 0.5, 0), Vector3.ZERO, m1)
+	var j := Node3D.new()
+	j.position = Vector3(0, -l1, 0)
+	p.add_child(j)
+	var top := l2 - end_len
+	Models.box(j, Vector3(w * 0.96, top + 0.06, w * 0.96), Color.WHITE, Vector3(0, -top * 0.5, 0), Vector3.ZERO, m2)
+	Models.box(j, Vector3(w * 1.02, end_len, w * (1.2 if foot else 1.0)), Color.WHITE, Vector3(0, -l2 + end_len * 0.5, -0.08 if foot else 0.0), Vector3.ZERO, end_mat)
+	return [p, j]
+
+## Фонарик на каске (F)
+func toggle_headlamp() -> void:
+	lamp_on = not lamp_on
+	Sfx.play("click", global_position, -4.0, 1.4 if lamp_on else 1.0)
+	_apply_lamp()
+
+func _apply_lamp() -> void:
+	if not headlamp:
+		headlamp = SpotLight3D.new()
+		headlamp.top_level = true
+		headlamp.light_color = Color(1.0, 0.95, 0.86)
+		headlamp.light_energy = 6.0
+		headlamp.spot_range = 75.0
+		headlamp.spot_angle = 24.0
+		headlamp.spot_angle_attenuation = 1.6
+		headlamp.spot_attenuation = 0.9
+		headlamp.shadow_enabled = true
+		headlamp.shadow_bias = 0.05
+		headlamp.light_volumetric_fog_energy = 0.6
+		add_child(headlamp)
+	headlamp.visible = lamp_on
+	if lamp_mat:
+		lamp_mat.albedo_color = Color8(255, 246, 210) if lamp_on else Color8(120, 118, 105)
+
+func _update_headlamp() -> void:
+	if not lamp_on or not headlamp or not camera_rig:
+		return
+	var cam := camera_rig.cam
+	var fwd := -cam.global_basis.z
+	var from: Vector3
+	if camera_rig.first_person:
+		from = cam.global_position + cam.global_basis.y * 0.35 + cam.global_basis.x * 0.15
+	else:
+		from = head.global_transform * Vector3(0, 1.55, -0.85)
+	headlamp.global_position = from
+	if absf(fwd.dot(Vector3.UP)) < 0.99:
+		headlamp.look_at(from + fwd, Vector3.UP)
 
 func _limb(parent: Node3D, pivot: Vector3, size: Vector3, top_mat: Material, end_mat: Material, end_len: float) -> Node3D:
 	var p := Node3D.new()
@@ -282,6 +353,7 @@ func _physics_process(delta: float) -> void:
 	if dir.length() > 0.1 and aim_lock_t <= 0.0:
 		target_yaw = atan2(-dir.x, -dir.z)
 	if is_on_floor() and not was_on_floor:
+		land_squash = clampf(-last_vy / 60.0, 0.15, 1.0)
 		Sfx.play("step", global_position, -4.0)
 		if camera_rig:
 			camera_rig.add_landing(-last_vy)
@@ -296,6 +368,7 @@ func _process(delta: float) -> void:
 	model.rotation.y = face_yaw
 	_animate(delta)
 	_update_cart(delta)
+	_update_headlamp()
 
 func _animate(delta: float) -> void:
 	var hspeed := Vector2(velocity.x, velocity.z).length()
@@ -308,24 +381,49 @@ func _animate(delta: float) -> void:
 			Sfx.play("step", global_position, -10.0, randf_range(0.9, 1.1))
 	else:
 		walk_phase = lerpf(walk_phase, round(walk_phase / PI) * PI, 1.0 - exp(-delta * 10.0))
-	var amp := clampf(hspeed / 16.0, 0.0, 1.2) * 0.75
-	var sw := sin(walk_phase)
+	var amp := clampf(hspeed / 16.0, 0.0, 1.3) * 0.8
+	var ph := walk_phase
+	var sw := sin(ph)
 	var leg_a := sw * amp
-	if not on_floor:
-		leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.5, delta * 8.0)
-		leg_r.rotation.x = lerpf(leg_r.rotation.x, -0.3, delta * 8.0)
-	else:
-		leg_l.rotation.x = leg_a
-		leg_r.rotation.x = -leg_a
 	var t := Time.get_ticks_msec() / 1000.0
+	var kk := 1.0 - exp(-delta * 18.0)
 	crouch_amt = move_toward(crouch_amt, 1.0 if crouching else 0.0, delta * 7.0)
+	land_squash = move_toward(land_squash, 0.0, delta * 3.5)
 	var ca := crouch_amt
-	leg_l.position.y = 2.0 - 1.0 * ca
-	leg_r.position.y = 2.0 - 1.0 * ca
-	leg_l.scale.y = 1.0 - 0.5 * ca
-	leg_r.scale.y = 1.0 - 0.5 * ca
-	torso.position.y = 2.0 - 1.0 * ca + absf(cos(walk_phase)) * amp * 0.25 + sin(t * 2.0) * 0.03
-	torso.rotation.x = -amp * 0.12
+	# шаг: бедро качается, колено сгибается, пока нога идёт вперёд по воздуху
+	var bend := ca * 1.05 + land_squash * 0.45
+	var hip_l := leg_a + bend
+	var hip_r := -leg_a + bend
+	var kn_l := maxf(0.0, cos(ph)) * amp * 1.6 + 0.06 + bend * 2.0
+	var kn_r := maxf(0.0, -cos(ph)) * amp * 1.6 + 0.06 + bend * 2.0
+	if not on_floor:
+		# в прыжке: одна нога поджата, другая чуть назад
+		var up := clampf(velocity.y / 30.0, -1.0, 1.0)
+		hip_l = 0.75 + up * 0.2
+		kn_l = 1.2
+		hip_r = -0.15
+		kn_r = 0.55 + maxf(up, 0.0) * 0.3
+	leg_l.rotation.x = lerpf(leg_l.rotation.x, hip_l, kk)
+	leg_r.rotation.x = lerpf(leg_r.rotation.x, hip_r, kk)
+	knee_l.rotation.x = lerpf(knee_l.rotation.x, -kn_l, kk)
+	knee_r.rotation.x = lerpf(knee_r.rotation.x, -kn_r, kk)
+	# высота таза: при сгибе ног корпус опускается; при ходьбе — пружинит
+	var hip_h := 2.0 * cos(bend)
+	var walk_bob := (absf(cos(ph)) - 0.5) * amp * 0.32
+	var breath := sin(t * 1.7) * 0.035
+	leg_l.position.y = hip_h
+	leg_r.position.y = hip_h
+	torso.position.y = hip_h + walk_bob + breath * 0.5
+	torso.rotation.x = lerpf(torso.rotation.x, -amp * 0.16 - ca * 0.35 - land_squash * 0.25, kk)
+	torso.rotation.z = sw * amp * 0.06
+	# голова смотрит вперёд, гасит качку корпуса; в покое иногда оглядывается
+	idle_t += delta
+	var look := 0.0
+	if amp < 0.05 and swing_t >= 1.0:
+		look = sin(idle_t * 0.35) * 0.25 * smoothstep(0.6, 1.0, sin(idle_t * 0.13))
+	head.rotation.y = lerpf(head.rotation.y, -torso.rotation.y * 0.8 + look, kk)
+	head.rotation.x = sin(ph * 2.0) * amp * 0.05 + breath * 0.3
+	head.rotation.z = -torso.rotation.z * 0.7
 	# руки
 	var arm_l_x := -leg_a * 0.8
 	var arm_r_x := leg_a * 0.8
@@ -381,12 +479,39 @@ func _animate(delta: float) -> void:
 				arm_l_x = PI / 2 * 0.9
 				arm_l_z = -0.35
 	else:
-		torso.rotation.y = lerpf(torso.rotation.y, 0.0, delta * 10.0)
+		torso.rotation.y = lerpf(torso.rotation.y, -sw * amp * 0.2, delta * 10.0)
 	var k := 1.0 - exp(-delta * 25.0)
 	arm_r.rotation.x = lerpf(arm_r.rotation.x, arm_r_x, k if swing_t >= 1.0 else 1.0)
 	arm_l.rotation.x = lerpf(arm_l.rotation.x, arm_l_x, k)
 	arm_r.rotation.z = lerpf(arm_r.rotation.z, arm_r_z, k)
 	arm_l.rotation.z = lerpf(arm_l.rotation.z, arm_l_z, k)
+	# локти: при ходьбе руки согнуты и «работают», в ударах — по стилю
+	var el_r := 0.2 + amp * (0.35 + 0.35 * maxf(sw, 0.0))
+	var el_l := 0.2 + amp * (0.35 + 0.35 * maxf(-sw, 0.0))
+	if not on_floor:
+		el_r = 0.7
+		el_l = 0.7
+	if swing_t < 1.0:
+		match swing_style:
+			"punch": el_r = 1.5 * (1.0 - sin(swing_t * PI))
+			"chop", "slam": el_r = 0.35
+			"rapid":
+				el_r = 1.3
+				el_l = 1.3
+			"throw": el_r = 0.9 if swing_t < 0.35 else 0.15
+			"beam", "gravity", "blackhole":
+				el_r = 0.05
+				el_l = 0.05
+	if carrying:
+		el_r = 0.15
+		el_l = 0.15
+	elif detector_on:
+		el_l = 0.9
+	elbow_r.rotation.x = lerpf(elbow_r.rotation.x, el_r, k)
+	elbow_l.rotation.x = lerpf(elbow_l.rotation.x, el_l, k)
+	if swing_t >= 1.0 and not carrying and not detector_on:
+		arm_l.rotation.z = lerpf(arm_l.rotation.z, 0.06 + breath * 0.3, k)
+		arm_r.rotation.z = lerpf(arm_r.rotation.z, -0.06 - breath * 0.3, k)
 	# инструменты держатся по-разному
 	if tool_node:
 		match swing_style if swing_t < 1.0 else "idle":
@@ -397,7 +522,8 @@ func _animate(delta: float) -> void:
 				tool_node.rotation.x = 0.0
 				tool_node.position = Vector3.ZERO
 			_:
-				tool_node.rotation.x = lerpf(tool_node.rotation.x, 0.25, k)
+				tool_node.rotation.x = lerpf(tool_node.rotation.x, 0.25 + cos(ph) * amp * 0.12, k)
+				tool_node.rotation.z = sw * amp * 0.12
 				tool_node.position = Vector3.ZERO
 
 func _update_cart(delta: float) -> void:

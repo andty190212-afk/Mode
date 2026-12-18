@@ -15,6 +15,7 @@ func _particle_mesh(color: Color, glow: bool) -> QuadMesh:
 	m.albedo_color = color
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = Models.soft_puff()
 	if glow:
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.emission_enabled = true

@@ -152,6 +152,15 @@ func _run() -> void:
 	Input.action_release("crouch")
 	await wait(0.5)
 	check(not pl.crouching and pl.body_shape.height > 4.5, "встал обратно")
+	# фонарик и телепорт домой
+	pl.toggle_headlamp()
+	check(pl.lamp_on and pl.headlamp.visible, "F — фонарик на каске включается")
+	pl.toggle_headlamp()
+	check(not pl.headlamp.visible, "и выключается")
+	pl.global_position = _surface_point(10, 40) + Vector3(0, 1, 0)
+	main.teleport_home()
+	check(pl.global_position.distance_to(Config.mountain["spawn_pos"]) < 4.0, "T — телепорт домой")
+	main.home_cd_until = 0.0
 	# взрыв раскидывает камни
 	GameState.data["bag_count"] = GameState.capacity()
 	var stone_at := _surface_point(25, 115) + Vector3(0, 1, 0)

@@ -12,14 +12,23 @@ uniform float grass_amount = 1.0;
 varying vec3 wpos;
 varying vec3 wnrm;
 
+// Безопасная нормализация: без NaN, если вектор почти нулевой (иначе чёрные кляксы через glow)
+vec3 safe_norm(vec3 v, vec3 fb) {
+	float l = length(v);
+	if (!(l > 1e-6) || isinf(l)) {
+		return fb;
+	}
+	return v / l;
+}
+
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	wnrm = safe_norm((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz, vec3(0.0, 1.0, 0.0));
 }
 
 vec3 tri_w(vec3 n) {
 	vec3 w = pow(abs(n), vec3(4.0));
-	return w / (w.x + w.y + w.z);
+	return w / max(w.x + w.y + w.z, 1e-5);
 }
 
 float tri(vec3 p, vec3 w) {
@@ -27,7 +36,7 @@ float tri(vec3 p, vec3 w) {
 }
 
 void fragment() {
-	vec3 n = normalize(wnrm);
+	vec3 n = safe_norm(wnrm, vec3(0.0, 1.0, 0.0));
 	vec3 w = tri_w(n);
 	float cam_d = length(wpos - CAMERA_POSITION_WORLD);
 	float near_f = 1.0 - smoothstep(12.0, 45.0, cam_d);
@@ -60,9 +69,17 @@ void fragment() {
 	vec3 r1 = cross(dpdy, n);
 	vec3 r2 = cross(n, dpdx);
 	float det = dot(dpdx, r1);
-	vec3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
-	vec3 bn = normalize(abs(det) * n - grad * bump_strength);
-	NORMAL = normalize((VIEW_MATRIX * vec4(bn, 0.0)).xyz);
+	vec3 bn = n;
+	if (abs(det) > 1e-12) {
+		vec3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
+		// делим на |det|, чтобы величина не зависела от масштаба производных; ограничиваем наклон
+		vec3 g = grad * bump_strength / abs(det);
+		float gl = length(g);
+		if (gl > 2.0) { g *= 2.0 / gl; }
+		bn = safe_norm(n - g, n);
+	}
+	if (any(isnan(bn)) || any(isinf(bn))) { bn = n; }
+	NORMAL = safe_norm((VIEW_MATRIX * vec4(bn, 0.0)).xyz, (VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	// мягкое затенение впадин (по цвету вершины в синем канале не трогаем) — лёгкий AO от зерна
 	AO = mix(0.75, 1.0, grain);
 	AO_LIGHT_AFFECT = 0.3;

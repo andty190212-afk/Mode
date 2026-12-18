@@ -25,6 +25,8 @@ var walk_amt := 0.0
 var detector_on := false
 var carrying := false
 var rapid_hold := 0.0
+var move_lag := Vector3.ZERO   # руки чуть отстают от движения тела
+var air_lift := 0.0
 
 func _ready() -> void:
 	# руки в «блочном» стиле персонажа: квадратный рукав и квадратная кисть
@@ -166,10 +168,23 @@ func _process(delta: float) -> void:
 		walk_phase = rig.bob_phase
 	else:
 		sway = sway.lerp(Vector2.ZERO, 1.0 - exp(-delta * 6.0))
-	var bob := Vector3(sin(walk_phase) * 0.035, -absf(cos(walk_phase)) * 0.045, 0.0) * walk_amt
-	var breathe := Vector3(0, sin(t * 1.6) * 0.008, 0)
-	var base := Vector3(0.5, -0.44, -0.76) + bob + breathe + Vector3(sway.x * 0.6, sway.y * 0.6, 0)
-	var rot := Vector3(0, sway.x * 0.8, 0)
+	# движение тела: руки отстают при разгоне, поднимаются в прыжке, проседают при приземлении и в приседе
+	var crouch := 0.0
+	var land := 0.0
+	if rig and rig.target:
+		var pl = rig.target
+		var lv: Vector3 = cam.global_basis.inverse() * (pl.velocity as Vector3)
+		var want := Vector3(clampf(-lv.x * 0.004, -0.06, 0.06), clampf(-lv.y * 0.0025, -0.08, 0.08), clampf(lv.z * 0.003, -0.05, 0.05))
+		move_lag = move_lag.lerp(want, 1.0 - exp(-delta * 7.0))
+		air_lift = lerpf(air_lift, 0.0 if pl.is_on_floor() else 1.0, 1.0 - exp(-delta * 6.0))
+		crouch = pl.crouch_amt if "crouch_amt" in pl else 0.0
+		land = rig.land_dip
+	# шаг: «восьмёрка» с лёгким наклоном
+	var bob := Vector3(sin(walk_phase) * 0.04, -absf(cos(walk_phase)) * 0.05, 0.0) * walk_amt
+	var breathe := Vector3(sin(t * 0.8) * 0.004, sin(t * 1.6) * 0.008, 0)
+	var base := Vector3(0.5, -0.44, -0.76) + bob + breathe + Vector3(sway.x * 0.6, sway.y * 0.6, 0) + move_lag
+	base += Vector3(0, air_lift * 0.04 - land * 0.05 - crouch * 0.03, crouch * 0.04)
+	var rot := Vector3(-air_lift * 0.08 + land * 0.12 + crouch * 0.06, sway.x * 0.8, -sin(walk_phase) * walk_amt * 0.05 - move_lag.x * 1.5 + sin(t * 0.8) * 0.01)
 	var off := Vector3.ZERO
 	var tool_visible := true
 	# смена инструмента: рука выезжает снизу
@@ -242,11 +257,12 @@ func _process(delta: float) -> void:
 	right.rotation = rot
 	if tool_node:
 		tool_node.visible = tool_visible
-	var lb := Vector3(-0.5, -0.47, -0.8) + bob * Vector3(-1, 1, 1) + breathe + Vector3(sway.x * 0.6, sway.y * 0.6, 0)
+	var lb := Vector3(-0.5, -0.47, -0.8) + bob * Vector3(-1, 1, 1) + breathe + Vector3(sway.x * 0.6, sway.y * 0.6, 0) + move_lag
+	lb += Vector3(0, air_lift * 0.05 - land * 0.05 - crouch * 0.03, crouch * 0.04)
 	if carrying:
 		lb = Vector3(-0.32, -0.7, -0.95) + bob + breathe
 	left.position = lb
-	left.rotation = Vector3(0.1 if carrying else 0.0, sway.x * 0.8, 0)
+	left.rotation = Vector3((0.1 if carrying else 0.0) - air_lift * 0.08 + land * 0.12, sway.x * 0.8, sin(walk_phase) * walk_amt * 0.05 - move_lag.x * 1.5)
 	if carry_node:
 		carry_node.position = Vector3(0, -0.62, -1.15) + bob + breathe + Vector3(sway.x * 0.5, sway.y * 0.5, 0)
 		carry_node.rotation = Vector3(0, t * 0.6, 0)

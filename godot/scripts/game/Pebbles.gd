@@ -267,29 +267,63 @@ func toggle_detector() -> void:
 func detector_def() -> Dictionary:
 	return Config.detector[GameState.data["detector_tier"] - 1]
 
+var nearest_d := INF   # расстояние до ближайшего сигнала (даже вне дальности) — для подсказки «тепло/холодно»
+
+## «Расстояние» для искателя: глубина весит меньше — до камешка всё равно копать вниз
+func _sig_dist(p: Vector3, pp: Vector3) -> float:
+	var hd := Vector2(p.x - pp.x, p.z - pp.z).length()
+	return hd + absf(p.y - pp.y) * 0.25
+
+## Подсказка на панели искателя
+func detector_hint() -> String:
+	if not detector_on:
+		return ""
+	if hidden.is_empty():
+		return "в этой горе сигналов нет"
+	var rng: float = detector_def()["range"]
+	if signal_strength > 0.0:
+		if signal_strength > 0.85:
+			return "очень близко — копай здесь!"
+		return "сигнал · ближе к писку"
+	if nearest_d < rng * 1.6:
+		return "тепло — сигнал где-то рядом"
+	if nearest_d < rng * 3.0:
+		return "прохладно — иди к середине горы"
+	return "тишина — поднимись на гору"
+
 func _update_detector(delta: float) -> void:
 	signal_strength = 0.0
 	signal_real = false
 	arrow_target = null
+	nearest_d = INF
 	if not detector_on:
 		return
 	var def := detector_def()
 	var rng: float = def["range"]
 	var pp := player.global_position
+	for h in hidden:
+		nearest_d = minf(nearest_d, _sig_dist(h["pos"], pp))
+	if nearest_d > rng:
+		# вне дальности — тихое тиканье, чтобы было слышно, что прибор включён
+		beep_timer -= delta
+		if beep_timer <= 0.0:
+			beep_timer = 2.0
+			Sfx.play("click", null, -20.0, 0.6)
+		return
 	var best_d := rng
 	var best = null
 	var filter: bool = def.get("filter", false)
 	for h in hidden:
-		var d: float = h["pos"].distance_to(pp)
+		var d: float = _sig_dist(h["pos"], pp)
 		if d < best_d:
 			best_d = d
 			best = h
 	# IV отличает подделки: настоящий сигнал важнее
 	if filter:
 		for h in hidden:
-			if h["real"] and h["pos"].distance_to(pp) < rng:
+			if h["real"] and _sig_dist(h["pos"], pp) < rng:
 				best = h
-				best_d = h["pos"].distance_to(pp)
+				best_d = _sig_dist(h["pos"], pp)
 	if best == null:
 		return
 	signal_strength = clampf(1.0 - best_d / rng, 0.0, 1.0)

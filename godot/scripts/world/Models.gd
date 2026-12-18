@@ -325,16 +325,40 @@ static func crystal(parent: Node3D, radius: float, height: float, color: Color, 
 	cyl(root, 0.0, radius, height * 0.45, color, Vector3(0, height + height * 0.225, 0), Vector3.ZERO, 6, m)
 	return root
 
+static var _puff: ImageTexture
+## Мягкое круглое облачко для частиц (дым, пыль, искры) — вместо квадратиков
+static func soft_puff() -> ImageTexture:
+	if _puff:
+		return _puff
+	var S := 64
+	var img := Image.create(S, S, true, Image.FORMAT_RGBA8)
+	var nz := FastNoiseLite.new()
+	nz.seed = 5
+	nz.frequency = 0.08
+	for y in S:
+		for x in S:
+			var d := Vector2(x + 0.5 - S * 0.5, y + 0.5 - S * 0.5).length() / (S * 0.5)
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			a = a * a * (3.0 - 2.0 * a)
+			a *= 0.8 + 0.2 * nz.get_noise_2d(x, y)
+			img.set_pixel(x, y, Color(1, 1, 1, clampf(a, 0.0, 1.0)))
+	img.generate_mipmaps()
+	_puff = ImageTexture.create_from_image(img)
+	return _puff
+
 static func label(parent: Node3D, text: String, pos: Vector3, size := 64, color := Color.WHITE, outline := 12) -> Label3D:
 	var l := Label3D.new()
 	l.text = text
 	l.position = pos
-	l.font_size = size
-	l.outline_size = outline
+	# шрифт растеризуем вдвое крупнее и уменьшаем — надписи чёткие и вблизи, и издалека
+	l.font_size = size * 2
+	l.pixel_size = 0.005
+	l.outline_size = outline * 2
+	l.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	l.alpha_cut = Label3D.ALPHA_CUT_DISABLED
 	l.modulate = color
 	l.outline_modulate = Color(0, 0, 0, 0.75)
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	l.pixel_size = 0.01
 	l.font = UiTheme.font_bold()
 	if parent:
 		parent.add_child(l)

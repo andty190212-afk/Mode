@@ -66,7 +66,7 @@ func _build_environment() -> void:
 	env.glow_intensity = 0.5
 	env.glow_strength = 1.0
 	env.glow_bloom = 0.05
-	env.glow_hdr_threshold = 1.0
+	env.glow_hdr_threshold = 1.6
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	env.ssao_enabled = true
 	env.ssao_radius = 2.0
@@ -165,10 +165,10 @@ func apply_quality(q: int) -> void:
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q >= 1 else Viewport.SCREEN_SPACE_AA_DISABLED
 	# глубина резкости: даль слегка размыта (высокое и ультра)
 	var ca := CameraAttributesPractical.new()
-	ca.dof_blur_far_enabled = q >= 2
-	ca.dof_blur_far_distance = 180.0
-	ca.dof_blur_far_transition = 160.0
-	ca.dof_blur_amount = 0.06
+	ca.dof_blur_far_enabled = q >= 3
+	ca.dof_blur_far_distance = 450.0
+	ca.dof_blur_far_transition = 300.0
+	ca.dof_blur_amount = 0.03
 	world_env.camera_attributes = ca
 	for l in lanterns:
 		(l as OmniLight3D).shadow_enabled = q >= 3
@@ -578,6 +578,7 @@ func _build_processor() -> void:
 	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	smat.vertex_color_use_as_albedo = true
 	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.albedo_texture = Models.soft_puff()
 	qm.material = smat
 	smoke.mesh = qm
 	smoke.position = Vector3(5.5, 19.0, 5.5)
@@ -601,7 +602,8 @@ func _build_processor() -> void:
 			Models.box(g, Vector3(0.5, 0.5, 0.4), Color.WHITE, Vector3(cos(a) * 1.55, sin(a) * 1.55, 0), Vector3(0, 0, a), metal)
 		processor_gears.append(g)
 	# полоса «зоны сдачи» на земле
-	var zone := Models.cyl(processor, 9.5, 9.5, 0.08, Color.WHITE, Vector3(0, 0.06, -8.5), Vector3.ZERO, 32, Models.glow_mat(Color8(255, 200, 70), 0.6, 0.25))
+	zone_mat = Models.glow_mat(Color8(255, 200, 70), 0.6, 0.25)
+	var zone := Models.cyl(processor, 9.5, 9.5, 0.08, Color.WHITE, Vector3(0, 0.06, -8.5), Vector3.ZERO, 32, zone_mat)
 	zone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	Models.torus(processor, 9.0, 9.6, Color.WHITE, Vector3(0, 0.1, -8.5), Vector3.ZERO, Models.glow_mat(Color8(255, 200, 70), 1.5, 0.8))
 	Models.label(processor, "ПЕРЕРАБОТЧИК", Vector3(0, 17.0, -3.0), 220, Color8(255, 220, 120), 30)
@@ -749,6 +751,7 @@ var _biome_cols := {}
 var _sky_timer := 0.0
 var lanterns: Array = []       # {light: OmniLight3D, mat: StandardMaterial3D}
 var lamp_mat: StandardMaterial3D
+var zone_mat: StandardMaterial3D
 var night_amount := 0.0
 var post: ColorRect
 var motes: CPUParticles3D
@@ -839,6 +842,8 @@ func _update_daylight() -> void:
 	var lamp := smoothstep(0.25, 0.6, nightf)
 	if lamp_mat:
 		lamp_mat.emission_energy_multiplier = 0.2 + lamp * 5.0
+	if zone_mat:
+		zone_mat.albedo_color.a = lerpf(0.25, 0.07, nightf)
 	for l in lanterns:
 		(l as OmniLight3D).light_energy = lamp * 2.6
 		(l as OmniLight3D).visible = lamp > 0.02

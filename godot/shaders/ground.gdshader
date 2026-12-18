@@ -14,6 +14,15 @@ uniform vec3 mountain_dirt = vec3(0.44, 0.33, 0.24);
 
 varying vec3 wpos;
 
+// Безопасная нормализация: без NaN, если вектор почти нулевой (иначе чёрные кляксы через glow)
+vec3 safe_norm(vec3 v, vec3 fb) {
+	float l = length(v);
+	if (!(l > 1e-6) || isinf(l)) {
+		return fb;
+	}
+	return v / l;
+}
+
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
@@ -62,7 +71,15 @@ void fragment() {
 	vec3 r1 = cross(dpdy, n);
 	vec3 r2 = cross(n, dpdx);
 	float det = dot(dpdx, r1);
-	vec3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
-	vec3 bn = normalize(abs(det) * n - grad * 0.5);
-	NORMAL = normalize((VIEW_MATRIX * vec4(bn, 0.0)).xyz);
+	vec3 bn = n;
+	if (abs(det) > 1e-12) {
+		vec3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
+		// делим на |det|, чтобы величина не зависела от масштаба производных; ограничиваем наклон
+		vec3 g = grad * 0.5 / abs(det);
+		float gl = length(g);
+		if (gl > 2.0) { g *= 2.0 / gl; }
+		bn = safe_norm(n - g, n);
+	}
+	if (any(isnan(bn)) || any(isinf(bn))) { bn = n; }
+	NORMAL = safe_norm((VIEW_MATRIX * vec4(bn, 0.0)).xyz, (VIEW_MATRIX * vec4(n, 0.0)).xyz);
 }

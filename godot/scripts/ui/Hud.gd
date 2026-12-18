@@ -246,7 +246,7 @@ func _build() -> void:
 	UiTheme.place(hints, 0, 1, 20, -20)
 	hints.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hints)
-	for k in [["B", "Лавка"], ["Q", "Искатель"], ["E", "Сканер"], ["Ctrl", "Присесть"], ["V", "Вид"], ["H", "Помощь"]]:
+	for k in [["B", "Лавка"], ["Q", "Искатель"], ["E", "Сканер"], ["F", "Фонарик"], ["T", "Домой"], ["Ctrl", "Присесть"], ["V", "Вид"], ["H", "Помощь"]]:
 		var row := UiTheme.key_hint(k[0], k[1], 15)
 		hints.add_child(row)
 		if k[0] == "E":
@@ -381,7 +381,7 @@ func _build_help() -> void:
 	right.custom_minimum_size = Vector2(300, 0)
 	cols.add_child(right)
 	right.add_child(UiTheme.lbl("Управление", 19, UiTheme.TEXT, true))
-	for k in [["ЛКМ", "копать (держать)"], ["Мышь", "смотреть"], ["WASD", "ходить"], ["Пробел", "прыжок"], ["Ctrl", "присесть (или C)"], ["F", "подобрать"], ["B", "лавка"], ["Q", "искатель"], ["E", "сканер руд"], ["V", "вид: 1-е / 3-е лицо"], ["Esc", "меню и настройки"], ["F11", "полный экран"]]:
+	for k in [["ЛКМ", "копать (держать)"], ["Мышь", "смотреть"], ["WASD", "ходить"], ["Пробел", "прыжок"], ["Ctrl", "присесть (или C)"], ["F", "подобрать / фонарик"], ["T", "телепорт домой"], ["B", "лавка"], ["Q", "искатель"], ["E", "сканер руд"], ["V", "вид: 1-е / 3-е лицо"], ["Esc", "меню и настройки"], ["F11", "полный экран"]]:
 		right.add_child(UiTheme.key_hint(k[0], k[1], 15))
 	var tip := UiTheme.lbl("Твёрдые руды колются только инструментом не слабее нужного. Светящиеся трещины на склоне — бей по ним: воронка больше!", 14, UiTheme.MUTED)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -591,7 +591,7 @@ func update_hud(delta: float, info: Dictionary) -> void:
 		var real: bool = info.get("signal_real", false)
 		var dsb: StyleBoxFlat = detector_bar.get_theme_stylebox("fill")
 		dsb.bg_color = Color8(255, 90, 90) if real else UiTheme.INFO
-		detector_lbl.text = "%s · сигнал %d%%" % [info.get("detector_name", ""), int(info.get("signal", 0.0) * 100.0)]
+		detector_lbl.text = "%s · сигнал %d%%\n%s" % [info.get("detector_name", ""), int(info.get("signal", 0.0) * 100.0), info.get("detector_hint", "")]
 	var cd: float = info.get("scan_cd", 0.0)
 	if scan_lbl:
 		scan_lbl.text = "Сканер · %dс" % int(ceil(cd)) if cd > 0.0 else "Сканер"

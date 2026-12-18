@@ -14,7 +14,9 @@ varying vec3 wnrm;
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	wnrm = normalize(mat3(MODEL_MATRIX) * NORMAL);
+	wnrm = mat3(MODEL_MATRIX) * NORMAL;
+	float wl = length(wnrm);
+	wnrm = wl > 1e-6 ? wnrm / wl : vec3(0.0, 1.0, 0.0);
 }
 
 vec4 tri(sampler2D t, vec3 p, vec3 w) {
@@ -23,7 +25,7 @@ vec4 tri(sampler2D t, vec3 p, vec3 w) {
 
 void fragment() {
 	vec3 w = pow(abs(wnrm), vec3(4.0));
-	w /= (w.x + w.y + w.z);
+	w /= max(w.x + w.y + w.z, 1e-5);
 	vec3 p = wpos * tex_scale;
 	vec3 stone = tri(stone_tex, p, w).rgb * COLOR.rgb;
 	float n = texture(noise_tex, wpos.xz * 0.05).r;
