@@ -61,6 +61,8 @@ func request_all() -> void:
 func _model_for(code: int) -> Node3D:
 	if code >= 100:
 		return ToolModels.detector(code - 100)
+	if code == 1:
+		return ToolModels.fist_icon()
 	if code > 0:
 		return ToolModels.build(code)
 	return BagModels.build(-code)
@@ -89,6 +91,8 @@ func _run() -> void:
 		_holder.rotation = Vector3(0.35, -0.75, 0.0) if job[1] > 0 else Vector3(0.3, 0.6, 0)
 		if job[1] > 0 and job[1] < 100:
 			_holder.rotation = Vector3(0.0, -0.9, -0.75)
+		if job[1] == 1:
+			_holder.rotation = Vector3(0.35, 0.55, 0.2)
 		if job[1] == 4:
 			# кирка: показываем клюв сбоку, а не ребром
 			_holder.basis = Basis(Vector3(0, 0, 1), PI - 0.55) * Basis(Vector3(1, 0, 0), 0.25) * Basis(Vector3(0, 1, 0), PI / 2 - 0.35)

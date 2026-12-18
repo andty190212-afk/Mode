@@ -56,17 +56,17 @@ func _build_model() -> void:
 	model = Node3D.new()
 	model.name = "Model"
 	add_child(model)
-	var skin := Models.mat(Color8(255, 205, 160), 0.7)
-	var shirt := Models.mat(Color8(60, 120, 200), 0.85)
-	var pants := Models.mat(Color8(60, 64, 80), 0.9)
-	var boots := Models.mat(Color8(90, 60, 40), 0.8)
+	var skin := Models.mat(Color8(255, 205, 160), 0.6, 0.0, 0.0, false, "")
+	var shirt := Models.fabric(Color8(60, 120, 200))
+	var pants := Models.fabric(Color8(58, 66, 92))
+	var boots := Models.mat(Color8(92, 62, 42), 0.7, 0.0, 0.0, false, "rubber")
 	torso = Node3D.new()
 	torso.position = Vector3(0, 2.0, 0)
 	model.add_child(torso)
 	Models.box(torso, Vector3(2.0, 2.0, 1.0), Color.WHITE, Vector3(0, 1.0, 0), Vector3.ZERO, shirt)
 	# лямки комбинезона
-	Models.box(torso, Vector3(0.3, 2.0, 1.04), Color.WHITE, Vector3(0.55, 1.0, 0), Vector3.ZERO, Models.mat(Color8(220, 140, 40), 0.8))
-	Models.box(torso, Vector3(0.3, 2.0, 1.04), Color.WHITE, Vector3(-0.55, 1.0, 0), Vector3.ZERO, Models.mat(Color8(220, 140, 40), 0.8))
+	Models.box(torso, Vector3(0.3, 2.0, 1.04), Color.WHITE, Vector3(0.55, 1.0, 0), Vector3.ZERO, Models.fabric(Color8(220, 140, 40)))
+	Models.box(torso, Vector3(0.3, 2.0, 1.04), Color.WHITE, Vector3(-0.55, 1.0, 0), Vector3.ZERO, Models.fabric(Color8(220, 140, 40)))
 	head = Node3D.new()
 	head.position = Vector3(0, 2.0, 0)
 	torso.add_child(head)
@@ -78,7 +78,7 @@ func _build_model() -> void:
 	Models.box(head, Vector3(0.2, 0.2, 0.1), Color.WHITE, Vector3(0.45, 0.6, -0.6), Vector3.ZERO, Models.mat(Color8(255, 160, 150), 0.7))
 	Models.box(head, Vector3(0.2, 0.2, 0.1), Color.WHITE, Vector3(-0.45, 0.6, -0.6), Vector3.ZERO, Models.mat(Color8(255, 160, 150), 0.7))
 	# каска с фонариком
-	var helmet := Models.mat(Color8(250, 200, 40), 0.45, 0.1)
+	var helmet := Models.paint(Color8(250, 200, 40), 0.35, 0.1)
 	var hl := Models.ball(head, 0.78, Color.WHITE, Vector3(0, 1.3, 0), 10, helmet)
 	hl.scale = Vector3(1.0, 0.62, 1.05)
 	Models.cyl(head, 0.95, 0.95, 0.08, Color.WHITE, Vector3(0, 1.28, -0.05), Vector3.ZERO, 12, helmet)
@@ -153,8 +153,7 @@ func refresh_bag() -> void:
 		torso.add_child(pack_node)
 		var size: Vector3 = bag["size"]
 		pack_node.position = Vector3(0, 1.05, 0.5 + size.z * 0.5)
-		Models.box(pack_node, size, Color.WHITE, Vector3.ZERO, Vector3.ZERO, Models.mat(bag["color"], 0.9))
-		Models.box(pack_node, Vector3(size.x * 0.8, size.y * 0.3, 0.1), Color.WHITE, Vector3(0, -size.y * 0.15, size.z * 0.5), Vector3.ZERO, Models.mat(Color(bag["color"]).darkened(0.25), 0.9))
+		pack_node.add_child(BagModels.pack(bag))
 		# камешки торчат из рюкзака, когда он наполняется
 		var stones := Node3D.new()
 		stones.name = "Stones"

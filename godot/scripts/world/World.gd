@@ -376,18 +376,48 @@ func _build_processor() -> void:
 	add_child(processor)
 	var base: Vector3 = Config.mountain["processor_pos"]
 	processor.position = base + Vector3(0, 0, 8)
-	var wall := Models.mat(Color8(196, 120, 72), 0.85)
-	var roof := Models.mat(Color8(70, 78, 92), 0.7, 0.3)
-	var metal := Models.mat(Color8(150, 158, 168), 0.35, 0.8)
-	var yellow := Models.mat(Color8(245, 190, 40), 0.55)
+	var wall := Models.wood(Color8(190, 124, 74), true)
+	var beam_wood := Models.wood(Color8(120, 78, 46))
+	var groove := Models.mat(Color8(95, 60, 36), 0.9, 0.0, 0.0, false, "")
+	var stone := Models.mat(Color8(150, 146, 140), 0.95, 0.0, 0.0, false, "stone")
+	var roof := Models.metal_mat(Color8(78, 88, 104), 0.5)
+	var metal := Models.metal_mat(Color8(150, 158, 168), 0.35)
+	var yellow := Models.paint(Color8(245, 190, 40), 0.5, 0.15)
 	_solid_box(processor, Vector3(16, 9, 11), Vector3(0, 4.5, 3), wall)
-	_solid_box(processor, Vector3(17, 1.2, 12), Vector3(0, 9.6, 3), roof)
-	Models.prism(processor, Vector3(17, 3.5, 12), Color.WHITE, Vector3(0, 11.9, 3), Vector3.ZERO, roof)
-	# окна с тёплым светом
+	# каменный фундамент
+	Models.box(processor, Vector3(16.8, 1.3, 11.8), Color.WHITE, Vector3(0, 0.55, 3), Vector3.ZERO, stone, 0.25)
+	# швы между досками
+	for k in 8:
+		Models.box(processor, Vector3(16.06, 0.09, 11.06), Color.WHITE, Vector3(0, 1.9 + k * 0.9, 3), Vector3.ZERO, groove, 0.0)
+	# угловые брёвна и балки
+	for x in [-8.0, 8.0]:
+		for z in [-2.5, 8.5]:
+			Models.box(processor, Vector3(0.9, 9.2, 0.9), Color.WHITE, Vector3(x, 4.6, z), Vector3.ZERO, beam_wood, 0.2)
+	Models.box(processor, Vector3(16.9, 0.7, 11.9), Color.WHITE, Vector3(0, 8.9, 3), Vector3.ZERO, beam_wood, 0.15)
+	# крыша: металлический профлист с рёбрами
+	_solid_box(processor, Vector3(17, 0.6, 12), Vector3(0, 9.5, 3), roof)
+	Models.prism(processor, Vector3(17.6, 3.5, 12.6), Color.WHITE, Vector3(0, 11.55, 3), Vector3.ZERO, roof)
+	var slope := atan2(3.5, 8.8)
+	for k in 9:
+		var z := -2.6 + k * 1.45
+		for sd in [-1.0, 1.0]:
+			Models.box(processor, Vector3(9.4, 0.16, 0.18), Color.WHITE, Vector3(sd * 4.4, 11.62, z), Vector3(0, 0, -sd * slope), roof, 0.05)
+	Models.box(processor, Vector3(0.6, 0.35, 12.9), Color.WHITE, Vector3(0, 13.3, 3), Vector3.ZERO, roof, 0.12)
+	# окна с тёплым светом и рамами
 	for x in [-5.0, 5.0]:
 		Models.box(processor, Vector3(2.6, 2.2, 0.2), Color.WHITE, Vector3(x, 5.5, -2.55), Vector3.ZERO, Models.glow_mat(Color8(255, 210, 140), 1.2))
+		for fy in [4.3, 6.7]:
+			Models.box(processor, Vector3(3.1, 0.3, 0.35), Color.WHITE, Vector3(x, fy, -2.6), Vector3.ZERO, beam_wood, 0.08)
+		for fx in [-1.4, 1.4]:
+			Models.box(processor, Vector3(0.3, 2.7, 0.35), Color.WHITE, Vector3(x + fx, 5.5, -2.6), Vector3.ZERO, beam_wood, 0.08)
+		Models.box(processor, Vector3(0.12, 2.2, 0.3), Color.WHITE, Vector3(x, 5.5, -2.62), Vector3.ZERO, beam_wood, 0.03)
+		Models.box(processor, Vector3(2.6, 0.12, 0.3), Color.WHITE, Vector3(x, 5.5, -2.62), Vector3.ZERO, beam_wood, 0.03)
+	# дверь сбоку
+	Models.box(processor, Vector3(0.3, 4.6, 2.6), Color.WHITE, Vector3(8.05, 2.9, 5.0), Vector3.ZERO, Models.wood(Color8(110, 70, 42)), 0.06)
+	Models.ball(processor, 0.16, Color.WHITE, Vector3(8.3, 2.9, 4.1), 8, metal)
 	# труба с дымом
-	Models.cyl(processor, 1.0, 1.2, 9.0, Color.WHITE, Vector3(5.5, 14.0, 5.5), Vector3.ZERO, 8, Models.mat(Color8(150, 80, 60), 0.9))
+	Models.cyl(processor, 1.0, 1.2, 9.0, Color.WHITE, Vector3(5.5, 14.0, 5.5), Vector3.ZERO, 8, Models.mat(Color8(160, 86, 64), 0.9, 0.0, 0.0, false, "stone"))
+	Models.cyl(processor, 1.25, 1.25, 0.5, Color.WHITE, Vector3(5.5, 18.4, 5.5), Vector3.ZERO, 8, stone)
 	var smoke := CPUParticles3D.new()
 	smoke.amount = 26
 	smoke.lifetime = 5.0
@@ -455,8 +485,8 @@ func _build_hall() -> void:
 	hall.name = "Hall"
 	add_child(hall)
 	hall.position = Config.pebble["hall_pos"]
-	var marble := Models.mat(Color8(236, 230, 220), 0.5)
-	var gold := Models.mat(Color8(255, 200, 70), 0.25, 0.9)
+	var marble := Models.mat(Color8(240, 234, 226), 0.45, 0.0, 0.0, false, "stone")
+	var gold := Models.metal_mat(Color8(255, 200, 70), 0.25)
 	var dais := Models.cyl(hall, 9.0, 10.0, 1.2, Color.WHITE, Vector3(0, 0.6, 0), Vector3.ZERO, 16, marble)
 	var body := StaticBody3D.new()
 	body.collision_layer = 8
@@ -512,8 +542,8 @@ func _build_site() -> void:
 	site.name = "Site"
 	add_child(site)
 	site.position = Config.mountain["site_center"]
-	var wood := Models.mat(Color8(150, 105, 60), 0.85)
-	var stripe := Models.mat(Color8(240, 180, 40), 0.6)
+	var wood := Models.wood(Color8(150, 105, 60))
+	var stripe := Models.paint(Color8(240, 180, 40), 0.6, 0.0)
 	for k in 36:
 		var a := k * TAU / 36.0
 		var p := Vector3(cos(a) * 82.0, 0, sin(a) * 82.0)
@@ -536,13 +566,28 @@ func _build_shop_stall() -> void:
 	stall.position = Vector3(62, 0, 128)
 	stall.rotation.y = -0.9
 	add_child(stall)
-	var wood := Models.mat(Color8(160, 110, 65), 0.85)
-	_solid_box(stall, Vector3(8, 2.4, 3), Vector3(0, 1.2, 0), wood)
+	var wood := Models.wood(Color8(160, 110, 65))
+	var plank := Models.wood(Color8(176, 122, 72), true)
+	var dark_wood := Models.wood(Color8(112, 74, 44))
+	_solid_box(stall, Vector3(8, 2.4, 3), Vector3(0, 1.2, 0), plank)
+	for k in 3:
+		Models.box(stall, Vector3(8.04, 0.07, 3.04), Color.WHITE, Vector3(0, 0.6 + k * 0.6, 0), Vector3.ZERO, Models.mat(Color8(95, 60, 36), 0.9, 0.0, 0.0, false, ""), 0.0)
+	Models.box(stall, Vector3(8.6, 0.25, 3.5), Color.WHITE, Vector3(0, 2.5, 0), Vector3.ZERO, dark_wood, 0.08)
 	for x in [-3.6, 3.6]:
 		Models.box(stall, Vector3(0.4, 6.0, 0.4), Color.WHITE, Vector3(x, 3.0, -1.2), Vector3.ZERO, wood)
+		Models.box(stall, Vector3(0.35, 4.2, 0.35), Color.WHITE, Vector3(x, 4.4, 1.3), Vector3.ZERO, wood)
+	Models.box(stall, Vector3(7.6, 0.3, 0.3), Color.WHITE, Vector3(0, 5.9, -1.2), Vector3.ZERO, dark_wood)
 	for i in 6:
 		var c := Color8(230, 80, 70) if i % 2 == 0 else Color8(250, 240, 230)
-		Models.box(stall, Vector3(1.4, 0.3, 4.2), Color.WHITE, Vector3(-3.5 + i * 1.4, 6.2, -0.6), Vector3(0.25, 0, 0), Models.mat(c, 0.8))
+		Models.box(stall, Vector3(1.4, 0.2, 4.2), Color.WHITE, Vector3(-3.5 + i * 1.4, 6.2, -0.6), Vector3(0.25, 0, 0), Models.fabric(c), 0.08)
+		# свисающий край навеса
+		Models.box(stall, Vector3(1.4, 0.55, 0.06), Color.WHITE, Vector3(-3.5 + i * 1.4, 5.42, 1.45), Vector3.ZERO, Models.fabric(c), 0.02)
+	# ящик с камнями и мешок у прилавка
+	Models.box(stall, Vector3(1.6, 1.0, 1.2), Color.WHITE, Vector3(-5.2, 0.5, 0.6), Vector3(0, 0.3, 0), plank)
+	for i in 4:
+		Models.rock(stall, 0.35, Color8(150, 140, 130), Vector3(-5.2 + (i % 2) * 0.5 - 0.25, 1.1, 0.6 + (i / 2) * 0.4 - 0.2), i + 20)
+	var sack := Models.ball(stall, 0.8, Color.WHITE, Vector3(5.0, 0.7, 0.9), 10, Models.fabric(Color8(200, 175, 130)))
+	sack.scale = Vector3(1.0, 1.1, 0.9)
 	Models.label(stall, "ЛАВКА  [B]", Vector3(0, 8.2, 0), 160, Color8(255, 230, 150), 24)
 	for i in 4:
 		var tm := ToolModels.build(i + 2)
