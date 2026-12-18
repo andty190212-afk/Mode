@@ -17,6 +17,7 @@ var pause_menu: PauseMenu
 var console: DevConsole
 var finale_running := false
 var conveyor: Conveyor
+var robots: Robots
 var belt_acc := 0.0
 var belt_acc_t := 0.0
 var heart_pulse_t := 9.0
@@ -135,6 +136,16 @@ func _build() -> void:
 	add_child(conveyor)
 	conveyor.restore()
 	conveyor.delivered.connect(_on_belt_delivered)
+	robots = Robots.new()
+	robots.name = "Robots"
+	robots.mountain = mountain
+	robots.conveyor = conveyor
+	robots.player = player
+	robots.loot = loot
+	robots.fx = fx
+	robots.main = self
+	add_child(robots)
+	robots.rebuild()
 	_build_target_ring()
 	icons = IconFactory.new()
 	icons.name = "IconFactory"
@@ -301,6 +312,36 @@ func _auto_run() -> void:
 			if scenario == "beltbuild":
 				conveyor.set_build(true)
 				conveyor.select(1)
+		"robotshow":
+			GameState.data["robots"] = [1, 2, 3, 4]
+			robots.rebuild()
+			var xs := [-11.0, -5.5, 2.0, 12.0]
+			for i in robots.bots.size():
+				var b: Dictionary = robots.bots[i]
+				b["pos"] = Vector3(xs[i], 0.0, 196.0)
+				b["node"].global_position = b["pos"]
+				b["node"].rotation.y = 0.5
+				b["face"] = Vector3(sin(0.5), 0, cos(0.5))
+				b["busy_until"] = 1e9
+				b["carry"] = float(b["def"]["carry"]) * 0.6
+			player.global_position = Vector3(0, 1, 207)
+			await get_tree().create_timer(0.5).timeout
+			for b in robots.bots:
+				b["swing_t"] = float(b["def"]["windup"]) * 0.9
+				b["impact_done"] = true
+			await get_tree().create_timer(0.02).timeout
+			rig.yaw = 0.0
+			rig.pitch = 0.08
+		"robots", "walker":
+			GameState.data["robots"] = [4] if scenario == "walker" else [3, 2, 1]
+			player.global_position = Vector3(14, 1, mountain.R + 22.0)
+			robots.rebuild()
+			for b in robots.bots:
+				b["pos"] = Vector3(b["pos"].x, 0.0, mountain.R + 12.0 + randf() * 4.0)
+				b["node"].global_position = b["pos"]
+			await get_tree().create_timer(9.0).timeout
+			rig.yaw = 0.1
+			rig.pitch = -0.08
 		"meadow":
 			player.global_position = Vector3(30, 1, 170)
 			rig.yaw = 0.15
@@ -890,6 +931,7 @@ func _switch_mountain(n: int) -> void:
 	world.set_site_progress(0.0)
 	shield_notified = false
 	conveyor.clear_zone()
+	robots.rebuild()
 	_save_mountain()
 
 func _hit_node(node: OreNode, dmg: float, tier: int, pos: Vector3, silent: bool) -> void:
@@ -1042,6 +1084,9 @@ func _on_bought(kind: String, tier: int) -> void:
 			GameState.notify.emit("Куплен %s" % Config.detector[tier - 1]["name"], Color8(150, 230, 150))
 		"scanner":
 			GameState.notify.emit("Новый сканер: %s" % Config.scanner[tier - 1]["name"], Color8(150, 230, 150))
+		"robot":
+			robots.rebuild()
+			GameState.notify.emit("%s уже идёт копать! Поставь воронку (C), и он будет носить камни туда" % Config.robots[tier - 1]["name"], Color8(150, 230, 150))
 		"belt_speed":
 			conveyor.refresh_speed()
 			GameState.notify.emit("Лента теперь %d м/с" % int(Config.belt_speed(tier)), Color8(150, 230, 150))
@@ -1113,7 +1158,7 @@ func _on_command(text: String) -> void:
 	var out := ""
 	match cmd:
 		"help":
-			out = "coins N · tool N · bag N · magnet N · speed N · detector N · scanner N · maxall\n" + \
+			out = "coins N · tool N · bag N · magnet N · speed N · detector N · scanner N · maxall · robot 1..4 · norobots · beltdemo\n" + \
 				"tp hall|processor|mountain|top|pebble · pebble (где настоящий) · move P (0..1)\n" + \
 				"mountain N · next · prev (другая гора/биом) · weak (трещина) · newmountain · fps · save · reset yes · time day|evening|night|0..1"
 		"time":
@@ -1187,6 +1232,15 @@ func _on_command(text: String) -> void:
 			shield_notified = false
 			player.global_position = Config.mountain["spawn_pos"] + Vector3(0, 1, 0)
 			out = "Новая гора №%d" % mountain.number
+		"robot":
+			var rt := clampi(int(arg) if arg != "" else 1, 1, Config.robots.size())
+			GameState.add_robot(rt)
+			robots.rebuild()
+			out = "Робот: %s. Флот: %s" % [Config.robots[rt - 1]["name"], str(GameState.data["robots"])]
+		"norobots":
+			GameState.data["robots"] = []
+			robots.rebuild()
+			out = "Роботы убраны"
 		"beltdemo":
 			# воронка у подножия и лента к переработчику (для проверки)
 			GameState.add_coins(200000)

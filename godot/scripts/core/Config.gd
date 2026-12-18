@@ -3,7 +3,7 @@ extends Node
 ## Перенесено из Roblox-версии (src/ReplicatedStorage/GameConfig.lua). Единицы длины — «studs» (как в Roblox),
 ## персонаж ~5 единиц ростом.
 
-const VERSION := "0.3.2"
+const VERSION := "0.3.3"
 
 # ----------------------------------------------------------------------
 # ИНСТРУМЕНТЫ
@@ -293,10 +293,10 @@ var chests := [
 	{"name": "Алмазный сундук", "min_tier": 8, "hp": 1600, "mult": 1.8, "weight": 5, "body": Color8(150, 230, 255), "trim": Color8(60, 120, 200)},
 ]
 var robots := [
-	{"name": "Кроха-бот", "kind": "mini", "tool_tier": 3, "price": 3000, "dig_radius": 2.6, "power": 0.7, "interval": 1.25, "carry": 20, "speed": 9.0, "node_damage": 3, "desc": "Маленький, но упорный. Машет киркой"},
-	{"name": "Бур-бот", "kind": "drill", "tool_tier": 5, "price": 45000, "dig_radius": 3.4, "power": 0.95, "interval": 0.85, "carry": 90, "speed": 11.0, "node_damage": 10, "desc": "Вгрызается буром, искры во все стороны"},
-	{"name": "Экскаватор-бот", "kind": "excavator", "tool_tier": 7, "price": 700000, "dig_radius": 5.5, "power": 1.1, "interval": 1.9, "carry": 700, "speed": 10.0, "node_damage": 40, "desc": "Гусеницы, стрела и ковш. Черпает по-взрослому"},
-	{"name": "Мега-шагоход", "kind": "walker", "tool_tier": 9, "price": 15000000, "dig_radius": 9.0, "power": 1.45, "interval": 2.5, "carry": 6000, "speed": 13.0, "node_damage": 220, "desc": "Четыре ноги и молот. Земля дрожит"},
+	{"name": "Кроха-бот", "kind": "mini", "tool_tier": 3, "price": 3000, "dig_radius": 2.6, "power": 0.7, "interval": 1.25, "carry": 20, "speed": 9.0, "node_damage": 3, "reach": 4.2, "windup": 0.42, "desc": "Маленький, но упорный. Машет киркой"},
+	{"name": "Бур-бот", "kind": "drill", "tool_tier": 5, "price": 45000, "dig_radius": 3.4, "power": 0.95, "interval": 0.85, "carry": 90, "speed": 11.0, "node_damage": 10, "reach": 5.0, "windup": 0.3, "desc": "Вгрызается буром, искры во все стороны"},
+	{"name": "Экскаватор-бот", "kind": "excavator", "tool_tier": 7, "price": 700000, "dig_radius": 5.5, "power": 1.1, "interval": 1.9, "carry": 700, "speed": 10.0, "node_damage": 40, "reach": 9.0, "windup": 0.8, "desc": "Гусеницы, стрела и ковш. Черпает по-взрослому"},
+	{"name": "Мега-шагоход", "kind": "walker", "tool_tier": 9, "price": 15000000, "dig_radius": 9.0, "power": 1.45, "interval": 2.5, "carry": 6000, "speed": 13.0, "node_damage": 220, "reach": 12.0, "windup": 1.0, "desc": "Четыре ноги и молот. Земля дрожит"},
 ]
 const ROBOT_SLOTS := 3
 

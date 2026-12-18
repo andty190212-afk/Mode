@@ -332,3 +332,41 @@ func _run() -> void:
 	cv.release()
 	cv.set_build(false)
 	check(cv.grid.size() == g0 + 6 and int(cv.grid[sc]["dir"]) == 1 and int(cv.grid[sc + Vector2i(5, 0)]["dir"]) == 1, "протяжка мышью ставит линию по ходу (%d)" % (cv.grid.size() - g0))
+
+	print("== Роботы")
+	var rbt: Robots = main.robots
+	GameState.data["robots"] = []
+	rbt.rebuild()
+	GameState.add_coins(5000)
+	check(GameState.buy("robot", 1) == "", "робот покупается")
+	main._on_bought("robot", 1)
+	check(rbt.bots.size() == 1, "робот появился")
+	GameState.data["robots"] = [1, 1, 1]
+	check(GameState.robot_can_buy(1) != "" and GameState.robot_can_buy(2) == "", "места: слабее нельзя, сильнее — замена")
+	GameState.add_robot(2)
+	check(GameState.data["robots"] == [2, 1, 1], "сильный заменил слабого (%s)" % str(GameState.data["robots"]))
+	# копает сам: ставим у склона, без воронок — камни в рюкзак
+	cv.clear_all()
+	GameState.data["robots"] = [2]
+	rbt.rebuild()
+	var bot: Dictionary = rbt.bots[0]
+	bot["pos"] = Vector3(10, 0, main.mountain.R + 10.0)
+	bot["node"].global_position = bot["pos"]
+	GameState.data["bag_count"] = 0.0
+	var mined_r: float = main.mountain.mined_voxels
+	var coins_r := GameState.coins()
+	await wait(10.0)
+	check(main.mountain.mined_voxels > mined_r, "робот копает гору")
+	check(GameState.bag_count() > 0.0 or GameState.coins() > coins_r, "камни робота дошли до игрока")
+	# с воронкой — несёт в воронку
+	main._on_command("beltdemo")
+	var hk2: Vector2i = cv.hoppers.keys()[0]
+	cv.hoppers[hk2]["ok"] = false
+	cv.paths_dirty = false
+	bot["carry"] = float(bot["def"]["carry"])
+	bot["carry_value"] = 100.0
+	bot["spot"] = null
+	await wait(14.0)
+	check(cv.hoppers[hk2]["buffer"] >= float(bot["def"]["carry"]) - 0.1, "робот высыпал кузов в воронку (%.0f)" % cv.hoppers[hk2]["buffer"])
+	GameState.data["robots"] = []
+	rbt.rebuild()

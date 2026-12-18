@@ -44,6 +44,7 @@ func default_data() -> Dictionary:
 		"rebirths": 0,
 		"mountains": 0,
 		"belt_speed": 0,
+		"robots": [],
 		"belt_delivered": 0.0,
 		"layout": "",
 		"collection": [],
@@ -113,6 +114,12 @@ func load_game() -> void:
 	# JSON возвращает числа как float — приводим целые поля
 	for k in ["tool_tier", "bag_tier", "magnet_level", "speed_level", "detector_tier", "scanner_tier", "sells", "ores_broken", "fakes_found", "pebbles_found", "best_combo", "rebirths", "mountains", "belt_speed"]:
 		d[k] = int(d[k])
+	var rb: Array = []
+	if typeof(d["robots"]) == TYPE_ARRAY:
+		for r in d["robots"]:
+			if int(r) >= 1 and int(r) <= Config.robots.size() and rb.size() < Config.ROBOT_SLOTS:
+				rb.append(int(r))
+	d["robots"] = rb
 	d["tool_tier"] = clampi(d["tool_tier"], 1, Config.tools.size())
 	d["bag_tier"] = clampi(d["bag_tier"], 1, Config.bags.size())
 	d["magnet_level"] = clampi(d["magnet_level"], 1, Config.magnet.size())
@@ -213,7 +220,45 @@ func empty_bag() -> Array:
 # Магазин
 # ----------------------------------------------------------------------
 ## kind: tool / bag / magnet / speed / detector / scanner. Возвращает "" при успехе или текст ошибки.
+## Можно ли купить робота: "" — да. Если все места заняты, заменяется самый слабый
+func robot_can_buy(tier: int) -> String:
+	var list: Array = data["robots"]
+	if list.size() < Config.ROBOT_SLOTS:
+		return ""
+	var weakest := 99
+	for t in list:
+		weakest = mini(weakest, int(t))
+	if tier <= weakest:
+		return "Все %d места заняты роботами не слабее" % Config.ROBOT_SLOTS
+	return ""
+
+func add_robot(tier: int) -> void:
+	var list: Array = data["robots"]
+	if list.size() >= Config.ROBOT_SLOTS:
+		var wi := 0
+		for i in list.size():
+			if int(list[i]) < int(list[wi]):
+				wi = i
+		list[wi] = tier
+	else:
+		list.append(tier)
+	list.sort()
+	list.reverse()
+	data["robots"] = list
+	dirty = true
+
 func buy(kind: String, tier: int) -> String:
+	if kind == "robot":
+		if tier < 1 or tier > Config.robots.size():
+			return "Недоступно"
+		var why := robot_can_buy(tier)
+		if why != "":
+			return why
+		if not spend(float(Config.robots[tier - 1]["price"])):
+			return "Не хватает монет"
+		add_robot(tier)
+		save_game()
+		return ""
 	var price := price_of(kind, tier)
 	if price < 0:
 		return "Недоступно"

@@ -55,10 +55,14 @@ func request_all() -> void:
 		_queue.append(["bag%d" % (i + 1), -(i + 1)])
 	for i in Config.detector.size():
 		_queue.append(["det%d" % (i + 1), 100 + i + 1])
+	for i in Config.robots.size():
+		_queue.append(["robot%d" % (i + 1), 200 + i + 1])
 	if not _busy:
 		_run()
 
 func _model_for(code: int) -> Node3D:
+	if code >= 200:
+		return Robots.build_model(Config.robots[code - 201]["kind"])["root"]
 	if code >= 100:
 		return ToolModels.detector(code - 100)
 	if code == 1:

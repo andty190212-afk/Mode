@@ -14,7 +14,7 @@ var category := "tool"
 var icon_factory: IconFactory
 var _next_card: Control
 
-const CATS := [["tool", "Инструменты"], ["bag", "Рюкзаки"], ["upgrade", "Улучшения"], ["device", "Приборы"]]
+const CATS := [["tool", "Инструменты"], ["bag", "Рюкзаки"], ["upgrade", "Улучшения"], ["device", "Приборы"], ["robot", "Роботы"]]
 
 func _ready() -> void:
 	layer = 10
@@ -318,6 +318,19 @@ func refresh() -> void:
 			for i in Config.scanner.size():
 				var s: Dictionary = Config.scanner[i]
 				_card("Сканер: " + s["name"], s["desc"], ["Радиус %d" % s["radius"], "Перезарядка %dс" % s["cooldown"]], s["price"], _state_for(d["scanner_tier"], i + 1), "scanner", i + 1, "")
+		"robot":
+			var have: Array = d["robots"]
+			for i in Config.robots.size():
+				var r: Dictionary = Config.robots[i]
+				var cnt := have.count(i + 1)
+				var why := GameState.robot_can_buy(i + 1)
+				var stats := ["Кузов %s" % Config.fmt(r["carry"]), "Воронка %.1f" % r["dig_radius"], "Берёт: %s" % Config.dig_reach_text(int(r["tool_tier"]))]
+				if cnt > 0:
+					stats.append("У тебя: %d" % cnt)
+				var desc: String = r["desc"] + ". Сам копает склон и носит камни в твою воронку (или в рюкзак). Мест: %d/%d" % [have.size(), Config.ROBOT_SLOTS]
+				if have.size() >= Config.ROBOT_SLOTS and why == "":
+					desc += " — заменит самого слабого"
+				_card(r["name"], desc, stats, r["price"], "next" if why == "" else "locked", "robot", i + 1, "robot%d" % (i + 1))
 	_scroll_to_next.call_deferred()
 
 func _scroll_to_next() -> void:
