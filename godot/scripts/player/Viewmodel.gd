@@ -10,10 +10,6 @@ var right_arm: Node3D
 var grip: Node3D         # кисть, к ней крепится инструмент
 var left: Node3D
 var left_grip: Node3D
-var hand_r: Node3D       # кисть с пальцами (перестраивается под рукоять инструмента)
-var hand_l: Node3D
-var skin_mat: Material
-var nail_mat: Material
 var tool_node: Node3D
 var detector_node: Node3D
 var carry_node: Node3D
@@ -31,111 +27,39 @@ var carrying := false
 var rapid_hold := 0.0
 
 func _ready() -> void:
-	var sleeve := Models.mat(Color8(52, 104, 182), 0.85)
-	var sk := StandardMaterial3D.new()
-	sk.albedo_color = Color8(214, 152, 112)
-	sk.roughness = 0.6
-	sk.rim_enabled = true
-	sk.rim = 0.35
-	sk.rim_tint = 0.6
-	skin_mat = sk
-	nail_mat = Models.mat(Color8(226, 170, 150), 0.3, 0.0, 0.0, false, "")
-	var cuff := Models.mat(Color8(220, 140, 40), 0.8)
-	# правая рука: рукав, манжета, перчатка
+	# руки в «блочном» стиле персонажа: квадратный рукав и квадратная кисть
+	var sleeve := Models.fabric(Color8(60, 120, 200))
+	var skin := Models.mat(Color8(198, 142, 104), 0.8, 0.0, 0.0, false, "")
+	# правая рука
 	right = Node3D.new()
-	right.position = Vector3(0.56, -0.5, -0.72)
+	right.position = Vector3(0.5, -0.44, -0.76)
 	add_child(right)
 	right.scale = Vector3.ONE * VM_SCALE
 	right_arm = Node3D.new()
 	right.add_child(right_arm)
-	_arm(right_arm, sleeve, cuff, 1.0)
+	_arm(right_arm, sleeve, skin, 1.0)
 	grip = Node3D.new()
 	right_arm.add_child(grip)
 	# левая рука (появляется с искателем или камешком)
 	left = Node3D.new()
-	left.position = Vector3(-0.55, -0.55, -0.78)
+	left.position = Vector3(-0.5, -0.47, -0.8)
 	add_child(left)
 	left.scale = Vector3.ONE * VM_SCALE
-	_arm(left, sleeve, cuff, -1.0)
+	_arm(left, sleeve, skin, -1.0)
 	left_grip = Node3D.new()
 	left.add_child(left_grip)
-	# левая кисть держит искатель (рукоять ~0.1 × масштаб 0.38)
-	hand_l = _hand(left_grip, 0.1 * 0.38 + 0.044, -1.0)
-	_orient_hand(hand_l, Vector3(0.15, -0.35, -1.0), Vector3(-0.05, -0.1, 1.0), Vector3.ZERO)
 	left.visible = false
 	_no_shadows(self)
 	refresh_tool()
 
-func _arm(parent: Node3D, sleeve: Material, cuff: Material, side: float) -> void:
-	var fore := Models.cyl(parent, 0.15, 0.19, 1.25, Color.WHITE, Vector3(0.08 * side, -0.1, 0.72), Vector3(PI / 2 + 0.12, 0.12 * side, 0), 10, sleeve)
+## Квадратная рука: рукав-брусок уходит к камере (+Z), на конце — кисть-кубик, в ней инструмент
+func _arm(parent: Node3D, sleeve: Material, skin: Material, side: float) -> void:
+	var rot := Vector3(0.12, 0.8 * side, 0)
+	var dir := Basis.from_euler(rot) * Vector3(0, 0, 1)  # от кисти к локтю
+	var hand := Models.box(parent, Vector3(0.3, 0.3, 0.42), Color.WHITE, dir * 0.05, rot, skin, 0.012)
+	hand.name = "Hand"
+	var fore := Models.box(parent, Vector3(0.34, 0.34, 1.4), Color.WHITE, dir * (0.26 + 0.7), rot, sleeve, 0.015)
 	fore.name = "Sleeve"
-	Models.cyl(parent, 0.165, 0.165, 0.12, Color.WHITE, Vector3(0.02 * side, -0.03, 0.16), Vector3(PI / 2 + 0.12, 0.12 * side, 0), 10, cuff)
-
-## Кисть с пальцами, сжатая вокруг рукояти. Рукоять — ось Y кисти, запястье — в сторону +Z,
-## ладонь справа от рукояти (+X) для правой руки; side = -1 — зеркально для левой.
-## grip_r — радиус обхвата (рукоять + толщина пальца) в единицах руки.
-const HAND_SCALE := 1.5
-
-func _hand(parent: Node3D, grip_r: float, side: float) -> Node3D:
-	var h := Node3D.new()
-	h.name = "Hand"
-	parent.add_child(h)
-	var k := Node3D.new()
-	k.scale = Vector3(side * HAND_SCALE, HAND_SCALE, HAND_SCALE)
-	h.add_child(k)
-	var R := grip_r / HAND_SCALE
-	var tight := R < 0.045  # пустой кулак
-	# ладонь и тыльная сторона
-	Models.box(k, Vector3(0.052, 0.18, 0.15), Color.WHITE, Vector3(R * 0.85 + 0.018, -0.005, 0.04), Vector3(0, 0, 0), skin_mat, 0.024)
-	var thenar := Models.ball(k, 0.034, Color.WHITE, Vector3(R * 0.6 + 0.008, 0.045, 0.07), 8, skin_mat)
-	thenar.scale = Vector3(1.0, 1.15, 1.25)
-	# запястье — уходит в манжету
-	var wrist := Models.cyl(k, 0.04, 0.046, 0.1, Color.WHITE, Vector3(R * 0.85 + 0.012, -0.005, 0.13), Vector3(PI / 2, 0, 0), 10, skin_mat)
-	wrist.scale = Vector3(0.85, 1.0, 1.0)
-	# четыре пальца: указательный сверху, мизинец снизу
-	var ys := [0.07, 0.023, -0.024, -0.068]
-	var fs := [1.0, 1.06, 0.97, 0.8]
-	for f in 4:
-		var sz: float = fs[f]
-		var y: float = ys[f]
-		var lens := [0.082 * sz, 0.054 * sz, 0.042 * sz]
-		var rads := [0.028 * lerpf(1.0, sz, 0.5), 0.025 * lerpf(1.0, sz, 0.5), 0.022 * lerpf(1.0, sz, 0.5)]
-		if tight:
-			lens = [lens[0] * 0.8, lens[1] * 0.85, lens[2] * 0.9]
-		var ang := -0.55
-		var pts := [Vector3(R * cos(ang), y, R * sin(ang))]
-		for j in 3:
-			ang -= 2.0 * asin(minf(lens[j] / (2.0 * R), 0.97))
-			pts.append(Vector3(R * cos(ang), y - j * 0.003, R * sin(ang)))
-		Models.ball(k, rads[0] * 1.08, Color.WHITE, pts[0], 6, skin_mat)  # костяшка
-		for j in 3:
-			Models.beam(k, pts[j], pts[j + 1], rads[j], rads[mini(j + 1, 2)] * (1.0 if j < 2 else 0.95), skin_mat, 6)
-			Models.ball(k, rads[mini(j + 1, 2)] * (1.0 if j < 2 else 0.97), Color.WHITE, pts[j + 1], 6, skin_mat)
-		# ноготь — на внешней стороне последней фаланги
-		var mid: Vector3 = (pts[2] + pts[3]) * 0.5
-		var out := Vector3(mid.x, 0, mid.z).normalized()
-		var nail := Models.ball(k, rads[2] * 0.58, Color.WHITE, mid + out * rads[2] * 0.62, 6, nail_mat)
-		nail.scale = Vector3(1.0, 0.85, 1.0)
-	# большой палец обхватывает рукоять сверху и ложится на указательный
-	var tr := R * 1.08
-	var tp := [Vector3(R * 0.7 + 0.02, 0.05, 0.085)]
-	for a in [1.05, 1.95, 2.75]:
-		tp.append(Vector3(tr * cos(a), 0.09 + a * 0.008, tr * sin(a)))
-	var trad := [0.034, 0.03, 0.026]
-	for j in 3:
-		Models.beam(k, tp[j], tp[j + 1], trad[j], trad[mini(j + 1, 2)], skin_mat, 6)
-		Models.ball(k, trad[mini(j + 1, 2)], Color.WHITE, tp[j + 1], 6, skin_mat)
-	var tmid: Vector3 = (tp[2] + tp[3]) * 0.5
-	Models.ball(k, 0.015, Color.WHITE, tmid + Vector3(0, 0.02, 0), 6, nail_mat)
-	_no_shadows(h)
-	return h
-
-## Повернуть кисть: axis — вдоль рукояти (к рабочей части), wrist — куда уходит предплечье
-static func _orient_hand(h: Node3D, axis: Vector3, wrist: Vector3, pos: Vector3) -> void:
-	var y := axis.normalized()
-	var z := (wrist - y * wrist.dot(y)).normalized()
-	var x := y.cross(z).normalized()
-	h.transform = Transform3D(Basis(x, y, z), pos)
 
 func _no_shadows(n: Node) -> void:
 	for c in n.find_children("*", "GeometryInstance3D", true, false):
@@ -181,28 +105,6 @@ func refresh_tool() -> void:
 	if style in ["beam", "gravity", "blackhole", "rapid"]:
 		tool_node.position = Vector3(-0.02, 0.12, 0.0)
 	_no_shadows(tool_node)
-	# кисть сжимается вокруг рукояти этого инструмента
-	if hand_r:
-		hand_r.queue_free()
-	var wrist := Vector3(0.05, -0.08, 1.0)
-	if tier == 1:
-		hand_r = _hand(grip, 0.04, 1.0)
-		_orient_hand(hand_r, Vector3(-0.1, 1.0, -0.45), wrist, Vector3(0, 0.0, -0.02))
-	else:
-		var hr := 0.1
-		var axis := b.y * -1.0
-		match style:
-			"slam":
-				hr = 0.11
-				axis = b.x
-			"throw":
-				hr = 0.17
-			"rapid", "beam", "gravity", "blackhole":
-				hr = 0.14
-		if tier == 4:
-			hr = 0.125
-		hand_r = _hand(grip, hr * s + 0.044, 1.0)
-		_orient_hand(hand_r, axis, wrist, tool_node.position)
 	equip_t = 0.0
 
 func set_detector(on: bool) -> void:
@@ -266,7 +168,7 @@ func _process(delta: float) -> void:
 		sway = sway.lerp(Vector2.ZERO, 1.0 - exp(-delta * 6.0))
 	var bob := Vector3(sin(walk_phase) * 0.035, -absf(cos(walk_phase)) * 0.045, 0.0) * walk_amt
 	var breathe := Vector3(0, sin(t * 1.6) * 0.008, 0)
-	var base := Vector3(0.56, -0.5, -0.72) + bob + breathe + Vector3(sway.x * 0.6, sway.y * 0.6, 0)
+	var base := Vector3(0.5, -0.44, -0.76) + bob + breathe + Vector3(sway.x * 0.6, sway.y * 0.6, 0)
 	var rot := Vector3(0, sway.x * 0.8, 0)
 	var off := Vector3.ZERO
 	var tool_visible := true
@@ -340,7 +242,7 @@ func _process(delta: float) -> void:
 	right.rotation = rot
 	if tool_node:
 		tool_node.visible = tool_visible
-	var lb := Vector3(-0.55, -0.55, -0.78) + bob * Vector3(-1, 1, 1) + breathe + Vector3(sway.x * 0.6, sway.y * 0.6, 0)
+	var lb := Vector3(-0.5, -0.47, -0.8) + bob * Vector3(-1, 1, 1) + breathe + Vector3(sway.x * 0.6, sway.y * 0.6, 0)
 	if carrying:
 		lb = Vector3(-0.32, -0.7, -0.95) + bob + breathe
 	left.position = lb
