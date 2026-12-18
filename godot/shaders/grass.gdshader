@@ -1,0 +1,40 @@
+shader_type spatial;
+// Травинки: тёмные у корня, светлые на кончиках, качаются от ветра, исчезают вдали.
+render_mode cull_disabled, diffuse_burley, specular_disabled;
+
+uniform vec3 base_color = vec3(0.16, 0.3, 0.08);
+uniform vec3 tip_color = vec3(0.5, 0.72, 0.28);
+uniform vec3 dry_color = vec3(0.78, 0.72, 0.36);
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+uniform float wind_strength = 0.35;
+uniform float fade_start = 70.0;
+uniform float fade_end = 130.0;
+
+varying float h;
+varying float dryness;
+
+void vertex() {
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	h = clamp(VERTEX.y / 1.2, 0.0, 1.0);
+	float dist = length(origin - CAMERA_POSITION_WORLD);
+	float fade = 1.0 - smoothstep(fade_start, fade_end, dist);
+	VERTEX.y *= fade;
+	VERTEX.xz *= mix(0.4, 1.0, fade);
+	float gust = texture(noise_tex, origin.xz * 0.004 + vec2(TIME * 0.03, TIME * 0.017)).r;
+	float sway = sin(TIME * 1.7 + origin.x * 0.15 + origin.z * 0.11) * 0.5 + gust * 1.2 - 0.4;
+	vec3 wind = vec3(0.8, 0.0, 0.45) * sway * wind_strength * h * h;
+	VERTEX += (inverse(MODEL_MATRIX) * vec4(wind, 0.0)).xyz;
+	dryness = smoothstep(0.5, 0.8, texture(noise_tex, origin.xz * 0.005).r) * 0.6;
+	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.65));
+}
+
+void fragment() {
+	vec3 tip = mix(tip_color, dry_color, dryness);
+	vec3 col = mix(base_color, tip, pow(h, 0.8)) * COLOR.rgb;
+	ALBEDO = col;
+	ROUGHNESS = 0.9;
+	AO = mix(0.45, 1.0, h);
+	AO_LIGHT_AFFECT = 0.5;
+	BACKLIGHT = vec3(0.25, 0.35, 0.12) * h;
+}

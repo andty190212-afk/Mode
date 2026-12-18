@@ -5,14 +5,26 @@ class_name World
 var env: Environment
 var sun: DirectionalLight3D
 var world_env: WorldEnvironment
-var sky_mat: ProceduralSkyMaterial
+var sky_mat: ShaderMaterial
+var sky: Sky
+var grass: GrassField
 var processor: Node3D
 var processor_gears: Array[Node3D] = []
 var processor_intake := Vector3.ZERO
 var hall: Node3D
 var hall_board: Label3D
 var site_pile: Node3D
-var ground_mat: StandardMaterial3D
+var ground_mat: ShaderMaterial
+## Тропинки: [от, до, ширина] (рисует шейдер земли, на них нет травы)
+var paths := [
+	[Vector2(0, 62), Vector2(0, 300), 9.0],
+	[Vector2(0, 150), Vector2(38, 150), 7.0],
+	[Vector2(0, 160), Vector2(-56, 168), 7.0],
+	[Vector2(0, 140), Vector2(62, 128), 7.0],
+	[Vector2(0, 340), Vector2(0, 340), 150.0],
+	[Vector2(0, 134.5), Vector2(0, 134.5), 21.0],
+	[Vector2(-56, 168), Vector2(-56, 168), 22.0],
+]
 var t := 0.0
 
 func build(biome: Dictionary) -> void:
@@ -20,7 +32,9 @@ func build(biome: Dictionary) -> void:
 	_build_ground()
 	apply_biome(biome)
 	_build_decor()
-	_build_paths()
+	grass = GrassField.new()
+	grass.world = self
+	add_child(grass)
 	_build_processor()
 	_build_hall()
 	_build_site()
@@ -30,67 +44,95 @@ func build(biome: Dictionary) -> void:
 func _build_environment() -> void:
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sun_angle_max = 30.0
-	sky_mat.sun_curve = 0.12
+	sky = Sky.new()
+	sky_mat = ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky.gdshader")
 	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.75
+	env.ambient_light_energy = 0.65
+	env.ambient_light_sky_contribution = 1.0
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.98
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.0
 	env.tonemap_white = 6.0
 	env.glow_enabled = true
-	env.glow_intensity = 0.55
-	env.glow_bloom = 0.04
-	env.glow_hdr_threshold = 1.1
+	env.glow_intensity = 0.5
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.05
+	env.glow_hdr_threshold = 1.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	env.ssao_enabled = true
-	env.ssao_radius = 2.5
-	env.ssao_intensity = 1.6
-	env.ssao_power = 1.4
+	env.ssao_radius = 2.0
+	env.ssao_intensity = 2.2
+	env.ssao_power = 1.6
+	env.ssao_detail = 0.6
+	env.ssil_enabled = false
+	env.ssil_radius = 6.0
+	env.ssil_intensity = 0.8
 	env.fog_enabled = true
-	env.fog_density = 0.0016
-	env.fog_aerial_perspective = 0.55
-	env.fog_sky_affect = 0.35
+	env.fog_density = 0.0008
+	env.fog_aerial_perspective = 0.45
+	env.fog_sky_affect = 0.25
+	env.fog_sun_scatter = 0.25
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.22
-	env.adjustment_contrast = 1.04
+	env.adjustment_saturation = 1.2
+	env.adjustment_contrast = 1.06
+	env.adjustment_brightness = 1.0
 	world_env = WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
 	sun = DirectionalLight3D.new()
-	sun.rotation = Vector3(deg_to_rad(-48.0), deg_to_rad(-35.0), 0)
-	sun.light_energy = 1.35
+	sun.rotation = Vector3(deg_to_rad(-40.0), deg_to_rad(-38.0), 0)
+	sun.light_energy = 1.3
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.04
-	sun.shadow_normal_bias = 1.2
+	sun.shadow_bias = 0.03
+	sun.shadow_normal_bias = 1.0
+	sun.shadow_blur = 1.2
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = 260.0
 	sun.directional_shadow_blend_splits = true
-	sun.light_angular_distance = 0.6
+	sun.directional_shadow_split_1 = 0.06
+	sun.directional_shadow_split_2 = 0.18
+	sun.directional_shadow_split_3 = 0.45
+	sun.light_angular_distance = 0.8
 	add_child(sun)
 
+func _v3(c: Color) -> Vector3:
+	return Vector3(c.r, c.g, c.b)
+
 func apply_biome(biome: Dictionary) -> void:
-	sky_mat.sky_top_color = biome["sky_top"]
-	sky_mat.sky_horizon_color = biome["sky_horizon"]
-	sky_mat.ground_horizon_color = biome["sky_horizon"]
-	sky_mat.ground_bottom_color = Color(biome["ground"]).darkened(0.4)
-	sky_mat.sky_curve = 0.12
+	sky_mat.set_shader_parameter("top_color", _v3(biome["sky_top"]))
+	sky_mat.set_shader_parameter("horizon_color", _v3(biome["sky_horizon"]))
+	sky_mat.set_shader_parameter("ground_color", _v3(Color(biome["ground"]).darkened(0.45)))
 	env.fog_light_color = biome["fog"]
 	sun.light_color = biome["sun"]
+	var g: Color = biome["ground"]
 	if ground_mat:
-		var tex: NoiseTexture2D = ground_mat.albedo_texture
-		var g: Color = biome["ground"]
-		tex.color_ramp.set_color(0, g.darkened(0.28))
-		tex.color_ramp.set_color(1, g.darkened(0.05))
+		ground_mat.set_shader_parameter("grass_color", _v3(g.darkened(0.08)))
+		var cols: Dictionary = biome["colors"]
+		var sub: Color = cols.get(biome.get("sub", "Ground"), Color8(112, 84, 60))
+		ground_mat.set_shader_parameter("mountain_dirt", _v3(sub))
+	if grass:
+		grass.set_colors(g.darkened(0.55), g.darkened(0.02))
+
+## Учесть размер текущей горы (осыпь у подножия)
+func set_mountain(m: Mountain) -> void:
+	if grass:
+		grass.mountain = m
+		grass.reset()
+	if ground_mat:
+		ground_mat.set_shader_parameter("mountain_center", Vector2(m.center.x, m.center.z))
+		ground_mat.set_shader_parameter("mountain_r", m.R * 0.92)
 
 ## Качество графики: 0 — низкое, 1 — среднее, 2 — высокое
 func apply_quality(q: int) -> void:
 	env.ssao_enabled = q >= 1
+	env.ssil_enabled = q >= 2
 	env.glow_enabled = q >= 1
+	if grass:
+		grass.set_quality(q)
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q >= 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = [140.0, 200.0, 260.0][clampi(q, 0, 2)]
@@ -110,26 +152,36 @@ func _build_ground() -> void:
 	add_child(body)
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(3000, 3000)
+	pm.subdivide_width = 0
+	pm.subdivide_depth = 0
 	var mi := MeshInstance3D.new()
 	mi.mesh = pm
-	ground_mat = StandardMaterial3D.new()
-	var noise := FastNoiseLite.new()
-	noise.frequency = 0.02
-	noise.fractal_octaves = 4
-	var tex := NoiseTexture2D.new()
-	tex.noise = noise
-	tex.seamless = true
-	tex.width = 512
-	tex.height = 512
-	var grad := Gradient.new()
-	grad.set_color(0, Color8(88, 132, 60))
-	grad.set_color(1, Color8(118, 160, 74))
-	tex.color_ramp = grad
-	ground_mat.albedo_texture = tex
-	ground_mat.uv1_scale = Vector3(60, 60, 60)
-	ground_mat.roughness = 0.95
+	ground_mat = ShaderMaterial.new()
+	ground_mat.shader = load("res://shaders/ground.gdshader")
+	ground_mat.set_shader_parameter("noise_tex", VoxelTerrain.detail_noise_texture())
+	var segs := PackedVector4Array()
+	var widths := PackedFloat32Array()
+	for p in paths:
+		segs.append(Vector4(p[0].x, p[0].y, p[1].x, p[1].y))
+		widths.append(p[2])
+	ground_mat.set_shader_parameter("paths", segs)
+	ground_mat.set_shader_parameter("path_w", widths)
+	ground_mat.set_shader_parameter("path_count", paths.size())
 	mi.material_override = ground_mat
 	add_child(mi)
+
+## Где не растёт трава: тропинки, площадки, постройки
+func no_grass(p: Vector2) -> bool:
+	for path in paths:
+		var a: Vector2 = path[0]
+		var b: Vector2 = path[1]
+		var ab := b - a
+		var t := 0.0 if ab.length_squared() < 0.01 else clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+		if p.distance_to(a + ab * t) < path[2] * 0.5 + 0.8:
+			return true
+	if p.distance_to(Vector2(62, 128)) < 7.0:
+		return true
+	return false
 
 func _excluded(p: Vector2) -> bool:
 	var R: float = Config.mountain["max_radius"] + 14.0
@@ -148,82 +200,113 @@ func _excluded(p: Vector2) -> bool:
 func _build_decor() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2024
-	# деревья (MultiMesh: стволы + кроны)
-	var trunk_mm := _multimesh(_cyl_mesh(0.5, 0.7, 4.0, 6), Models.mat(Color8(110, 80, 55), 0.9))
-	var pine_mm := _multimesh(_cone_mesh(3.2, 8.0, 7), Models.mat(Color8(52, 110, 64), 0.85))
-	var pine2_mm := _multimesh(_cone_mesh(2.4, 6.0, 7), Models.mat(Color8(62, 125, 70), 0.85))
-	var round_mm := _multimesh(_ico_mesh(3.4), Models.mat(Color8(98, 150, 64), 0.85))
-	var rock_mm := _multimesh(Models.rock_mesh(1.0, 9), Models.mat(Color8(140, 136, 128), 0.95))
-	var trunks := []
-	var pines := []
-	var pines2 := []
-	var rounds := []
-	var rocks := []
+	# деревья (MultiMesh): ели из трёх ярусов и лиственные с пышной кроной
+	var trunk_mm := _multimesh(_cyl_mesh(0.45, 0.75, 4.0, 7), _tint_mat(Color8(120, 88, 60), 0.9))
+	var pine_a := _multimesh(_cone_mesh(3.6, 6.0, 8), _tint_mat(Color8(46, 98, 58), 0.85))
+	var pine_b := _multimesh(_cone_mesh(2.8, 5.0, 8), _tint_mat(Color8(54, 112, 64), 0.85))
+	var pine_c := _multimesh(_cone_mesh(1.9, 4.0, 8), _tint_mat(Color8(64, 126, 72), 0.85))
+	var crown := _multimesh(_ico_mesh(3.0), _tint_mat(Color8(92, 146, 62), 0.85))
+	var bush := _multimesh(_ico_mesh(1.4), _tint_mat(Color8(78, 128, 56), 0.9))
+	var rock_mm := _multimesh(Models.rock_mesh(1.0, 9), _tint_mat(Color8(146, 142, 134), 0.95))
+	var L := {"trunk": [], "pa": [], "pb": [], "pc": [], "crown": [], "bush": [], "rock": []}
+	var C := {"trunk": [], "pa": [], "pb": [], "pc": [], "crown": [], "bush": [], "rock": []}
 	var tries := 0
-	while trunks.size() < 420 and tries < 6000:
+	var trees := 0
+	while trees < 520 and tries < 8000:
 		tries += 1
 		var a := rng.randf() * TAU
-		var r := rng.randf_range(125.0, 620.0)
+		var r := rng.randf_range(125.0, 640.0)
+		# рощицы: деревья чаще растут кучками
 		var p := Vector2(cos(a) * r, sin(a) * r)
 		if _excluded(p):
 			continue
-		var s := rng.randf_range(0.8, 1.6)
-		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s)
-		trunks.append(Transform3D(basis, Vector3(p.x, 2.0 * s, p.y)))
-		if rng.randf() < 0.62:
-			pines.append(Transform3D(basis, Vector3(p.x, 7.5 * s, p.y)))
-			pines2.append(Transform3D(basis, Vector3(p.x, 11.5 * s, p.y)))
+		trees += 1
+		var s := rng.randf_range(0.8, 1.7)
+		var tint := Color.from_hsv(rng.randf_range(-0.03, 0.04), rng.randf_range(0.0, 0.15), rng.randf_range(0.85, 1.12))
+		var yaw := rng.randf() * TAU
+		var basis := Basis(Vector3.UP, yaw).scaled(Vector3.ONE * s)
+		L["trunk"].append(Transform3D(basis, Vector3(p.x, 2.0 * s, p.y)))
+		C["trunk"].append(Color(1, 1, 1))
+		if rng.randf() < 0.58:
+			L["pa"].append(Transform3D(basis, Vector3(p.x, 6.0 * s, p.y)))
+			L["pb"].append(Transform3D(basis.rotated(Vector3.UP, 0.4), Vector3(p.x, 9.0 * s, p.y)))
+			L["pc"].append(Transform3D(basis.rotated(Vector3.UP, 0.8), Vector3(p.x, 11.8 * s, p.y)))
+			for k in ["pa", "pb", "pc"]:
+				C[k].append(tint)
 		else:
-			rounds.append(Transform3D(basis, Vector3(p.x, 6.8 * s, p.y)))
+			for k in 3:
+				var off := Vector3(rng.randf_range(-1.6, 1.6), rng.randf_range(-0.6, 1.4), rng.randf_range(-1.6, 1.6)) * s
+				var cs := s * rng.randf_range(0.75, 1.1)
+				L["crown"].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(cs, cs * 0.9, cs)), Vector3(p.x, 6.4 * s, p.y) + off))
+				C["crown"].append(tint)
+		# кусты у подножия
+		if rng.randf() < 0.5:
+			var bp := p + Vector2(rng.randf_range(-4, 4), rng.randf_range(-4, 4))
+			var bs := rng.randf_range(0.7, 1.4)
+			L["bush"].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(bs, bs * 0.75, bs)), Vector3(bp.x, 0.6 * bs, bp.y)))
+			C["bush"].append(tint)
 	tries = 0
-	while rocks.size() < 160 and tries < 3000:
+	while L["rock"].size() < 190 and tries < 3000:
 		tries += 1
 		var a := rng.randf() * TAU
-		var r := rng.randf_range(110.0, 500.0)
+		var r := rng.randf_range(100.0, 520.0)
 		var p := Vector2(cos(a) * r, sin(a) * r)
 		if _excluded(p):
 			continue
-		var s := rng.randf_range(0.6, 3.2)
-		rocks.append(Transform3D(Basis(Vector3(rng.randf(), 1, rng.randf()).normalized(), rng.randf() * TAU).scaled(Vector3(s, s * 0.7, s)), Vector3(p.x, s * 0.3, p.y)))
-	_fill_mm(trunk_mm, trunks)
-	_fill_mm(pine_mm, pines)
-	_fill_mm(pine2_mm, pines2)
-	_fill_mm(round_mm, rounds)
-	_fill_mm(rock_mm, rocks)
-	# дальние горы на горизонте
-	var far_mm := _multimesh(_cone_mesh(1.0, 1.0, 6), Models.mat(Color8(120, 140, 150), 1.0))
-	var fars := []
-	for i in 34:
-		var a := float(i) / 34.0 * TAU + rng.randf() * 0.1
-		var r := rng.randf_range(900.0, 1250.0)
-		var w := rng.randf_range(120.0, 260.0)
-		var h := rng.randf_range(90.0, 230.0)
-		fars.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, h, w)), Vector3(cos(a) * r, h * 0.5 - 6.0, sin(a) * r)))
-	_fill_mm(far_mm, fars)
-	far_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# травяные кочки и цветы
-	var tuft_mm := _multimesh(_cone_mesh(0.3, 0.8, 4), Models.mat(Color8(66, 112, 44), 0.9))
-	var flower_mm := _multimesh(_ico_mesh(0.25), Models.mat(Color8(255, 235, 120), 0.6))
-	var tufts := []
+		var s := rng.randf_range(0.5, 3.4)
+		L["rock"].append(Transform3D(Basis(Vector3(rng.randf(), 1, rng.randf()).normalized(), rng.randf() * TAU).scaled(Vector3(s, s * 0.7, s)), Vector3(p.x, s * 0.25, p.y)))
+		var v := rng.randf_range(0.82, 1.1)
+		C["rock"].append(Color(v, v, v * rng.randf_range(0.95, 1.05)))
+	_fill_mm(trunk_mm, L["trunk"], C["trunk"])
+	_fill_mm(pine_a, L["pa"], C["pa"])
+	_fill_mm(pine_b, L["pb"], C["pb"])
+	_fill_mm(pine_c, L["pc"], C["pc"])
+	_fill_mm(crown, L["crown"], C["crown"])
+	_fill_mm(bush, L["bush"], C["bush"])
+	_fill_mm(rock_mm, L["rock"], C["rock"])
+	# дальние горы на горизонте (два слоя, растворяются в дымке)
+	for layer in 2:
+		var far_mm := _multimesh(_cone_mesh(1.0, 1.0, 7), _tint_mat(Color8(118, 138, 150) if layer == 0 else Color8(140, 160, 176), 1.0))
+		var fars := []
+		var fcols := []
+		var n := 30 if layer == 0 else 26
+		for i in n:
+			var a := float(i) / n * TAU + rng.randf() * 0.12
+			var r := rng.randf_range(820.0, 1000.0) if layer == 0 else rng.randf_range(1150.0, 1400.0)
+			var w := rng.randf_range(110.0, 240.0) * (1.0 + layer * 0.5)
+			var h := rng.randf_range(80.0, 210.0) * (1.0 + layer * 0.4)
+			fars.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, h, w)), Vector3(cos(a) * r, h * 0.5 - 6.0, sin(a) * r)))
+			fcols.append(Color(1, 1, 1))
+		_fill_mm(far_mm, fars, fcols)
+		far_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# цветы
+	var flower_cols := [Color8(255, 235, 120), Color8(255, 255, 255), Color8(230, 120, 200), Color8(140, 170, 255), Color8(255, 150, 90)]
+	var flower_mm := _multimesh(_ico_mesh(0.22), _tint_mat(Color.WHITE, 0.6))
 	var flowers := []
-	for i in 2600:
+	var fc := []
+	for i in 3200:
 		var a := rng.randf() * TAU
-		var r := rng.randf_range(100.0, 380.0)
+		var r := rng.randf_range(Config.mountain["max_radius"] + 8.0, 360.0)
 		var p := Vector2(cos(a) * r, sin(a) * r)
-		if p.length() < Config.mountain["max_radius"] + 6.0:
+		if no_grass(p):
 			continue
-		var s := rng.randf_range(0.5, 1.0)
-		tufts.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * 0.8, s)), Vector3(p.x, 0.3 * s, p.y)))
-		if rng.randf() < 0.18:
-			flowers.append(Transform3D(Basis.IDENTITY, Vector3(p.x + 0.4, 0.5, p.y + 0.3)))
-	_fill_mm(tuft_mm, tufts)
-	_fill_mm(flower_mm, flowers)
-	tuft_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		flowers.append(Transform3D(Basis.IDENTITY, Vector3(p.x, rng.randf_range(0.55, 0.9), p.y)))
+		fc.append(flower_cols[rng.randi() % flower_cols.size()])
+	_fill_mm(flower_mm, flowers, fc)
 	flower_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flower_mm.visibility_range_end = 160.0
+
+func _tint_mat(c: Color, rough: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = rough
+	m.vertex_color_use_as_albedo = true
+	return m
 
 func _multimesh(mesh: Mesh, material: Material) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
 	mm.mesh = mesh
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
@@ -231,10 +314,11 @@ func _multimesh(mesh: Mesh, material: Material) -> MultiMeshInstance3D:
 	add_child(mmi)
 	return mmi
 
-func _fill_mm(mmi: MultiMeshInstance3D, xforms: Array) -> void:
+func _fill_mm(mmi: MultiMeshInstance3D, xforms: Array, colors: Array = []) -> void:
 	mmi.multimesh.instance_count = xforms.size()
 	for i in xforms.size():
 		mmi.multimesh.set_instance_transform(i, xforms[i])
+		mmi.multimesh.set_instance_color(i, colors[i] if i < colors.size() else Color.WHITE)
 
 func _cyl_mesh(rt: float, rb: float, h: float, seg: int) -> CylinderMesh:
 	var m := CylinderMesh.new()
@@ -267,24 +351,6 @@ func _flat(m: PrimitiveMesh) -> ArrayMesh:
 		st.add_vertex(v[ix[n]])
 	st.generate_normals()
 	return st.commit()
-
-func _build_paths() -> void:
-	var dirt := Models.mat(Color8(170, 140, 100), 0.98)
-	var strips := [
-		[Vector3(0, 0.03, 100.0), Vector3(10, 0.06, 40)],
-		[Vector3(0, 0.03, 175.0), Vector3(9, 0.06, 40)],
-		[Vector3(0, 0.03, 255.0), Vector3(8, 0.06, 90)],
-	]
-	for s in strips:
-		var b := Models.box(self, s[1], Color.WHITE, s[0], Vector3.ZERO, dirt)
-		b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for pts in [[Vector3(0, 0.035, 150), Vector3(38, 0.035, 150)], [Vector3(0, 0.035, 160), Vector3(-56, 0.035, 168)], [Vector3(0, 0.035, 140), Vector3(62, 0.035, 128)]]:
-		var a: Vector3 = pts[0]
-		var b2: Vector3 = pts[1]
-		var mid := (a + b2) * 0.5
-		var length := a.distance_to(b2)
-		var seg := Models.box(self, Vector3(7, 0.06, length), Color.WHITE, mid, Vector3(0, atan2(b2.x - a.x, b2.z - a.z), 0), dirt)
-		seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _solid_box(parent: Node3D, size: Vector3, pos: Vector3, material: Material, rot := Vector3.ZERO) -> MeshInstance3D:
 	var mi := Models.box(parent, size, Color.WHITE, pos, rot, material)

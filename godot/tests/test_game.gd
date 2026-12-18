@@ -26,6 +26,7 @@ func _ready() -> void:
 	add_child(main)
 	while not main.ready_done:
 		await get_tree().process_frame
+	main._start_play()
 	main.hud.help_panel.visible = false
 	await _run()
 	print("TESTS DONE: %d passed, %d failed" % [passes, fails])

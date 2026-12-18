@@ -1,11 +1,13 @@
 extends CharacterBody3D
 class_name Player
-## Персонаж от третьего лица: процедурная низкополигональная модель и анимации (ходьба, прыжок, удары).
+## Персонаж: процедурная модель и анимации (видна от 3-го лица и в тени), руки от 1-го лица — Viewmodel.
 
 const JUMP_VELOCITY := 34.0
 const ACCEL := 80.0
 
-var camera_rig: Node3D
+var camera_rig: CameraRig
+var viewmodel: Viewmodel
+var last_vy := 0.0
 var model: Node3D
 var torso: Node3D
 var head: Node3D
@@ -93,8 +95,20 @@ func _build_model() -> void:
 	# ноги
 	leg_l = _limb(model, Vector3(-0.5, 2.0, 0), Vector3(0.85, 2.0, 0.85), pants, boots, 0.4)
 	leg_r = _limb(model, Vector3(0.5, 2.0, 0), Vector3(0.85, 2.0, 0.85), pants, boots, 0.4)
-	for n in model.find_children("*", "MeshInstance3D", true, false):
-		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_body_layer(model)
+
+## Тело — на отдельном слое: в виде от 1-го лица камера его не рисует, но тень остаётся
+func _body_layer(n: Node) -> void:
+	for c in n.find_children("*", "GeometryInstance3D", true, false):
+		var g := c as GeometryInstance3D
+		g.layers = 1 << (CameraRig.BODY_LAYER - 1)
+		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for c in n.find_children("*", "Light3D", true, false):
+		(c as Light3D).visible = false
+
+func on_view_changed(first_person: bool) -> void:
+	if viewmodel:
+		viewmodel.visible = first_person
 
 func _limb(parent: Node3D, pivot: Vector3, size: Vector3, top_mat: Material, end_mat: Material, end_len: float) -> Node3D:
 	var p := Node3D.new()
@@ -110,6 +124,9 @@ func refresh_tool() -> void:
 		tool_node.queue_free()
 	tool_node = ToolModels.build(GameState.data["tool_tier"])
 	hand_r.add_child(tool_node)
+	_body_layer(tool_node)
+	if viewmodel:
+		viewmodel.refresh_tool()
 
 func set_detector(on: bool) -> void:
 	detector_on = on
@@ -119,6 +136,9 @@ func set_detector(on: bool) -> void:
 	if on:
 		detector_node = ToolModels.detector(GameState.data["detector_tier"])
 		hand_l.add_child(detector_node)
+		_body_layer(detector_node)
+	if viewmodel:
+		viewmodel.set_detector(on)
 
 func refresh_bag() -> void:
 	if pack_node:
@@ -142,51 +162,14 @@ func refresh_bag() -> void:
 		for i in 5:
 			Models.rock(stones, 0.25 + randf() * 0.15, Color8(130, 120, 110), Vector3(randf_range(-0.4, 0.4) * size.x, size.y * 0.5, randf_range(-0.3, 0.3) * size.z), i + 3)
 		stones.visible = false
+		_body_layer(pack_node)
 	else:
 		cart_node = _build_cart(bag)
 		get_parent().add_child.call_deferred(cart_node)
 		cart_pos = global_position + global_transform.basis.z * 5.0
 
 func _build_cart(bag: Dictionary) -> Node3D:
-	var root := Node3D.new()
-	root.name = "Cart"
-	var c: Color = bag["color"]
-	var body := Models.mat(c, 0.6, 0.2)
-	var dark := Models.mat(Color8(40, 40, 45), 0.8)
-	var s := 1.0
-	match bag["kind"]:
-		"barrow": s = 1.0
-		"minecart": s = 1.3
-		"truck": s = 1.9
-		"megatruck": s = 2.6
-		"airship": s = 2.2
-		"portal": s = 1.4
-	var holder := Node3D.new()
-	holder.scale = Vector3.ONE * s
-	root.add_child(holder)
-	if bag["kind"] == "airship":
-		var env := Models.ball(holder, 1.4, Color.WHITE, Vector3(0, 5.5, 0), 12, body)
-		env.scale = Vector3(1.0, 0.9, 2.2)
-		Models.box(holder, Vector3(1.2, 0.8, 2.0), Color.WHITE, Vector3(0, 3.6, 0), Vector3.ZERO, dark)
-	elif bag["kind"] == "portal":
-		Models.torus(holder, 1.0, 1.3, c, Vector3(0, 2.0, 0), Vector3(PI / 2, 0, 0), Models.glow_mat(c, 3.0))
-		Models.cyl(holder, 1.0, 1.0, 0.05, Color.WHITE, Vector3(0, 2.0, 0), Vector3(PI / 2, 0, 0), 16, Models.glow_mat(Color8(40, 10, 80), 1.0, 0.85))
-	else:
-		Models.box(holder, Vector3(2.0, 1.0, 2.6), Color.WHITE, Vector3(0, 1.2, 0), Vector3.ZERO, body)
-		Models.box(holder, Vector3(1.8, 0.1, 2.4), Color.WHITE, Vector3(0, 1.65, 0), Vector3.ZERO, Models.mat(Color8(120, 110, 100), 0.95))
-		for x in [-1.05, 1.05]:
-			for z in [-0.9, 0.9]:
-				Models.cyl(holder, 0.45, 0.45, 0.25, Color.WHITE, Vector3(x, 0.45, z), Vector3(0, 0, PI / 2), 10, dark)
-		if bag["kind"] in ["truck", "megatruck"]:
-			Models.box(holder, Vector3(2.0, 1.6, 1.2), Color.WHITE, Vector3(0, 1.5, -2.0), Vector3.ZERO, body)
-			Models.box(holder, Vector3(1.8, 0.7, 0.05), Color.WHITE, Vector3(0, 1.9, -2.62), Vector3.ZERO, Models.mat(Color8(150, 200, 230), 0.1, 0.3))
-	var fill := Node3D.new()
-	fill.name = "Stones"
-	holder.add_child(fill)
-	for i in 6:
-		Models.rock(fill, 0.35, Color8(130, 120, 110), Vector3(randf_range(-0.7, 0.7), 1.8, randf_range(-1.0, 1.0)), i + 7)
-	fill.visible = false
-	return root
+	return BagModels.cart(bag)
 
 func update_bag_fill(frac: float) -> void:
 	var n: Node3D = null
@@ -208,6 +191,8 @@ func swing(style: String, target: Vector3, cooldown: float) -> void:
 	if style in ["beam", "gravity"]:
 		swing_len = maxf(cooldown, 0.25)
 	look_toward(target)
+	if viewmodel:
+		viewmodel.swing(style, swing_len)
 
 func look_toward(target: Vector3) -> void:
 	var d := target - global_position
@@ -261,12 +246,17 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 	if dir.length() > 0.1 and aim_lock_t <= 0.0:
 		target_yaw = atan2(-dir.x, -dir.z)
-	if is_on_floor() and not was_on_floor and velocity.y <= 0.0:
+	if is_on_floor() and not was_on_floor:
 		Sfx.play("step", global_position, -4.0)
+		if camera_rig:
+			camera_rig.add_landing(-last_vy)
 	was_on_floor = is_on_floor()
+	last_vy = velocity.y
 
 func _process(delta: float) -> void:
 	aim_lock_t -= delta
+	if camera_rig and camera_rig.first_person:
+		target_yaw = camera_rig.yaw
 	face_yaw = lerp_angle(face_yaw, target_yaw, 1.0 - exp(-delta * 14.0))
 	model.rotation.y = face_yaw
 	_animate(delta)
@@ -411,3 +401,8 @@ func set_carry(on: bool) -> void:
 		carry_node.add_child(l)
 		var beam := Models.cyl(carry_node, 0.5, 0.5, 60.0, Color.WHITE, Vector3(0, 31.0, 0), Vector3.ZERO, 8, Models.glow_mat(Color8(255, 235, 150), 1.5, 0.25))
 		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_body_layer(carry_node)
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.layers = 1   # луч над головой видно всегда
+	if viewmodel:
+		viewmodel.set_carry(on)

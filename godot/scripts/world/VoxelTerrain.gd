@@ -1,7 +1,7 @@
 extends Node3D
 class_name VoxelTerrain
 ## Воксельный рельеф горы: поле «заполненности» 0..1 на сетке с шагом VS,
-## поверхность строится методом Surface Nets с плоскими гранями (низкополигональный стиль).
+## поверхность строится методом Surface Nets с гладкими нормалями; детали рисует шейдер terrain.gdshader.
 ## Копание уменьшает заполненность — как Terrain в Roblox-версии.
 
 const VS := 2.0          # шаг сетки (единиц)
@@ -18,7 +18,7 @@ var mats := PackedByteArray()
 var chunks := {}               # Vector3i -> {mesh, body, shape}
 var dirty := {}
 var palette: Array[Color] = []
-var material: StandardMaterial3D
+var material: ShaderMaterial
 var dig_limit_r2 := 1e12        # копать можно только внутри круга (радиус горы + 10)
 var dig_center := Vector3.ZERO
 var build_faces_below := 0.2    # грани ниже этой высоты (под землёй) не строим
@@ -37,26 +37,27 @@ func setup(center: Vector3, radius: float, height: float) -> void:
 	dig_center = center
 	clear_chunks()
 	if material == null:
-		material = StandardMaterial3D.new()
-		material.vertex_color_use_as_albedo = true
-		material.roughness = 0.93
-		material.metallic_specular = 0.25
+		material = ShaderMaterial.new()
+		material.shader = load("res://shaders/terrain.gdshader")
+		material.set_shader_parameter("noise_tex", detail_noise_texture())
+
+## Общая шумовая текстура для шейдеров рельефа и земли
+static var _noise_tex: NoiseTexture2D
+static func detail_noise_texture() -> NoiseTexture2D:
+	if _noise_tex == null:
 		var noise := FastNoiseLite.new()
-		noise.frequency = 0.08
-		noise.fractal_octaves = 3
-		var tex := NoiseTexture2D.new()
-		tex.noise = noise
-		tex.seamless = true
-		tex.width = 256
-		tex.height = 256
-		var grad := Gradient.new()
-		grad.set_color(0, Color(0.84, 0.84, 0.84))
-		grad.set_color(1, Color(1.06, 1.06, 1.06))
-		tex.color_ramp = grad
-		material.albedo_texture = tex
-		material.uv1_triplanar = true
-		material.uv1_scale = Vector3(0.09, 0.09, 0.09)
-		material.uv1_triplanar_sharpness = 2.0
+		noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		noise.frequency = 0.015
+		noise.fractal_octaves = 4
+		noise.seed = 7
+		_noise_tex = NoiseTexture2D.new()
+		_noise_tex.noise = noise
+		_noise_tex.seamless = true
+		_noise_tex.width = 512
+		_noise_tex.height = 512
+		_noise_tex.generate_mipmaps = true
+		_noise_tex.normalize = true
+	return _noise_tex
 
 func clear_chunks() -> void:
 	for c in chunks.values():
@@ -161,6 +162,8 @@ func build_chunk(c: Vector3i) -> void:
 	vcache.resize(w * h * d)
 	vcache.fill(-1)
 	_vp = PackedVector3Array()
+	_vn = PackedVector3Array()
+	_vpatch = PackedFloat32Array()
 	var sx := 1
 	var sy := nx
 	var sz := nx * ny
@@ -208,6 +211,13 @@ func build_chunk(c: Vector3i) -> void:
 				var p := origin + (Vector3(i, j, k) + acc / cnt) * VS
 				vcache[(i - ci0) + w * ((j - cj0) + h * (k - ck0))] = _vp.size()
 				_vp.append(p)
+				# гладкая нормаль: против градиента заполненности
+				var gn := Vector3(
+					(d100 + d110 + d101 + d111) - (d000 + d010 + d001 + d011),
+					(d010 + d110 + d011 + d111) - (d000 + d100 + d001 + d101),
+					(d001 + d101 + d011 + d111) - (d000 + d100 + d010 + d110))
+				_vn.append(-gn.normalized() if gn.length_squared() > 1e-6 else Vector3.ZERO)
+				_vpatch.append(sin(p.x * 0.045 + sin(p.z * 0.03) * 2.0) * sin(p.z * 0.05 + p.y * 0.02))
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
@@ -256,41 +266,49 @@ func _quad(verts: PackedVector3Array, norms: PackedVector3Array, cols: PackedCol
 	if maxf(maxf(pa.y, pb.y), maxf(pc.y, pd.y)) < build_faces_below:
 		return
 	var base_col: Color = palette[mat] if mat < palette.size() else Color(0.5, 0.5, 0.5)
-	_tri(verts, norms, cols, pa, pb, pc, dir, base_col, mat)
-	_tri(verts, norms, cols, pa, pc, pd, dir, base_col, mat)
+	_tri(verts, norms, cols, ia, ib, ic, dir, base_col, mat)
+	_tri(verts, norms, cols, ia, ic, id, dir, base_col, mat)
 
 var _vp := PackedVector3Array()
+var _vn := PackedVector3Array()
+var _vpatch := PackedFloat32Array()
 
 func _tri(verts: PackedVector3Array, norms: PackedVector3Array, cols: PackedColorArray,
-		a: Vector3, b: Vector3, c: Vector3, dir: Vector3, col: Color, mat: int) -> void:
+		ia: int, ib: int, ic: int, dir: Vector3, col: Color, mat: int) -> void:
+	var a := _vp[ia]
+	var b := _vp[ib]
+	var c := _vp[ic]
 	var n := (b - a).cross(c - a)
 	if n.length_squared() < 1e-8:
 		return
 	# Godot: лицевая сторона — по часовой стрелке, т.е. cross(b-a, c-a) смотрит ВНУТРЬ
 	if n.dot(dir) > 0.0:
-		var t := b
-		b = c
-		c = t
+		var t := ib
+		ib = ic
+		ic = t
 		n = -n
-	var nn := -n.normalized()
-	var center := (a + b + c) / 3.0
-	# лёгкая вариация цвета по граням + трава только на пологих гранях
-	var hsh := fposmod(sin(center.x * 12.9898 + center.y * 78.233 + center.z * 37.719) * 43758.5453, 1.0)
-	var cc := col
-	# крупные пятна (оттенок луга, сухая трава), склоны — земля
-	var patch := sin(center.x * 0.045 + sin(center.z * 0.03) * 2.0) * sin(center.z * 0.05 + center.y * 0.02)
-	if mat == 1 or mat == 2:
-		var steep := clampf((0.82 - nn.y) / 0.35, 0.0, 1.0)
-		cc = cc.lerp(Color(cc.r * 1.15, cc.g * 1.05, cc.b * 0.7), clampf(patch, 0.0, 1.0) * 0.5)
-		cc = cc.lerp(palette[3] if palette.size() > 3 else cc, steep * 0.75)
-	elif mat == 6 and nn.y < 0.35:
-		cc = cc.darkened(0.12)
-	else:
-		cc = cc.lightened(patch * 0.06) if patch > 0.0 else cc.darkened(-patch * 0.08)
-	cc = cc.lightened((hsh - 0.5) * 0.1) if hsh > 0.5 else cc.darkened((0.5 - hsh) * 0.14)
-	verts.append(a); verts.append(b); verts.append(c)
-	norms.append(nn); norms.append(nn); norms.append(nn)
-	cols.append(cc); cols.append(cc); cols.append(cc)
+	var fn := -n.normalized()
+	for vi: int in [ia, ib, ic]:
+		var p := _vp[vi]
+		var vn := _vn[vi]
+		if vn == Vector3.ZERO or vn.dot(fn) < 0.0:
+			vn = fn
+		var patch := _vpatch[vi]
+		var cc := col
+		var grass := 0.0
+		if mat == 1 or mat == 2:
+			# трава только на пологом, на крутых склонах — земля
+			var steep := clampf((0.8 - vn.y) / 0.3, 0.0, 1.0)
+			cc = cc.lerp(Color(cc.r * 1.12, cc.g * 1.04, cc.b * 0.72), clampf(patch, 0.0, 1.0) * 0.45)
+			cc = cc.lerp(palette[3] if palette.size() > 3 else cc, steep * 0.8)
+			grass = 1.0 - steep
+		elif mat == 6 and vn.y < 0.35:
+			cc = cc.darkened(0.1)
+		else:
+			cc = cc.lightened(patch * 0.06) if patch > 0.0 else cc.darkened(-patch * 0.08)
+		verts.append(p)
+		norms.append(vn)
+		cols.append(Color(cc.r, cc.g, cc.b, grass))
 
 func _apply_chunk(c: Vector3i, verts: PackedVector3Array, norms: PackedVector3Array, cols: PackedColorArray) -> void:
 	var entry = chunks.get(c)

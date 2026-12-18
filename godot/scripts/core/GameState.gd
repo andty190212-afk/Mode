@@ -47,7 +47,7 @@ func default_data() -> Dictionary:
 		"play_time": 0.0,
 		"settings": {
 			"master_volume": 0.8, "music_volume": 0.5, "sfx_volume": 0.9,
-			"mouse_sens": 1.0, "quality": 2, "fullscreen": false, "invert_y": false,
+			"mouse_sens": 1.0, "quality": 2, "fullscreen": false, "invert_y": false, "fov": 80.0, "view": "fp",
 		},
 	}
 

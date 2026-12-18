@@ -9,6 +9,7 @@ var world: World
 var player: Player
 var fx: Fx
 var loot: Loot
+var camera_rig: CameraRig
 
 var hidden: Array = []      # {pos: Vector3, real: bool}
 var pickups: Array = []     # {node: Node3D, real: bool, pos: Vector3}
@@ -312,11 +313,18 @@ func _update_arrow(delta: float) -> void:
 	if target == null:
 		return
 	var from := player.global_position + Vector3(0, 9.5, 0)
+	var sc := 1.0
+	if camera_rig and camera_rig.first_person:
+		# от первого лица стрелка-«компас» парит перед глазами, внизу экрана
+		var cb := camera_rig.cam.global_basis
+		from = camera_rig.cam.global_position - cb.z * 6.0 - cb.y * 2.4
+		sc = 0.45
 	arrow.global_position = from
 	var flat: Vector3 = target - from
 	flat.y = 0
 	if flat.length() > 0.5:
 		arrow.look_at(from + flat, Vector3.UP)
+	arrow.scale = Vector3.ONE * sc
 	for mi in arrow.get_children():
 		(mi as MeshInstance3D).material_override.albedo_color = col
 		(mi as MeshInstance3D).material_override.emission = col

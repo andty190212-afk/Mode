@@ -15,6 +15,12 @@ var hud: Hud
 var shop: Shop
 var pause_menu: PauseMenu
 var console: DevConsole
+var main_menu: MainMenu
+var icons: IconFactory
+var viewmodel: Viewmodel
+var menu_cam: Camera3D
+var in_menu := true
+var menu_t := 0.0
 var target_ring: MeshInstance3D
 var target_mat: StandardMaterial3D
 
@@ -35,6 +41,7 @@ func _ready() -> void:
 	get_tree().auto_accept_quit = false
 	_setup_input()
 	hud = Hud.new()
+	hud.name = "Hud"
 	add_child(hud)
 	# генерация после первого кадра, чтобы показать экран загрузки
 	await get_tree().process_frame
@@ -48,6 +55,7 @@ func _setup_input() -> void:
 		"cam_left": [KEY_LEFT], "cam_right": [KEY_RIGHT],
 		"jump": [KEY_SPACE], "pickup": [KEY_F], "shop": [KEY_B], "detector": [KEY_Q], "scan": [KEY_E],
 		"help": [KEY_H], "menu": [KEY_ESCAPE], "console": [KEY_F1, KEY_QUOTELEFT], "fullscreen": [KEY_F11],
+		"view": [KEY_V],
 	}
 	for action in map.keys():
 		if not InputMap.has_action(action):
@@ -77,38 +85,53 @@ func _build() -> void:
 		mountain.generate(1, randi() % 100000 + 1)
 		pebbles.setup()
 	world.apply_biome(mountain.biome)
+	world.set_mountain(mountain)
 	world.apply_quality(int(GameState.setting("quality")))
+	mountain.dug.connect(func(c: Vector3, r: float, _s: float, _m: int): world.grass.clear_radius(c, r))
 	loot = Loot.new()
 	add_child(loot)
 	pebbles.loot = loot
 	player = Player.new()
 	add_child(player)
 	player.global_position = Config.mountain["spawn_pos"] + Vector3(0, 1, 0)
-	player.target_yaw = 0.25
+	player.target_yaw = 0.35
 	player.face_yaw = player.target_yaw
 	loot.player = player
 	pebbles.player = player
 	rig = CameraRig.new()
 	add_child(rig)
 	rig.target = player
-	rig.yaw = 0.25
+	rig.yaw = 0.35
+	rig.pitch = 0.05
 	rig.global_position = player.global_position + Vector3(0, 4, 0)
 	player.camera_rig = rig
 	fx.camera_rig = rig
-	rig.cam.make_current()
+	viewmodel = Viewmodel.new()
+	rig.cam.add_child(viewmodel)
+	player.viewmodel = viewmodel
+	viewmodel.set_detector(false)
+	player.on_view_changed(rig.first_person)
+	pebbles.camera_rig = rig
 	scanner = Scanner.new()
 	add_child(scanner)
 	scanner.mountain = mountain
 	scanner.player = player
 	scanner.fx = fx
 	_build_target_ring()
+	icons = IconFactory.new()
+	icons.name = "IconFactory"
+	add_child(icons)
+	icons.request_all()
 	shop = Shop.new()
+	shop.icon_factory = icons
 	add_child(shop)
 	shop.bought.connect(_on_bought)
 	pause_menu = PauseMenu.new()
 	add_child(pause_menu)
 	pause_menu.quit_requested.connect(_save_and_quit)
 	pause_menu.quality_changed.connect(func(q): world.apply_quality(q))
+	pause_menu.view_changed.connect(func(fp: bool): rig.set_first_person(fp))
+	pause_menu.help_requested.connect(func(): hud.toggle_help())
 	pause_menu.apply_fullscreen()
 	console = DevConsole.new()
 	add_child(console)
@@ -120,12 +143,42 @@ func _build() -> void:
 	player.update_bag_fill(GameState.bag_count() / maxf(GameState.capacity(), 1.0))
 	_update_hall_board()
 	Sfx.start_ambience()
+	# главное меню: камера облетает гору
+	menu_cam = Camera3D.new()
+	menu_cam.fov = 62.0
+	menu_cam.far = 1800.0
+	add_child(menu_cam)
+	_update_menu_cam(0.0)
+	menu_cam.make_current()
+	main_menu = MainMenu.new()
+	add_child(main_menu)
+	main_menu.play.connect(_start_play)
+	main_menu.settings.connect(func(): pause_menu.open_settings())
+	main_menu.quit.connect(_save_and_quit)
+	hud.set_game_visible(false)
 	ready_done = true
 	hud.hide_loading()
-	if GameState.data["play_time"] < 5.0:
-		hud.toggle_help()
 	print("Мир готов за %d мс" % (Time.get_ticks_msec() - t0))
 	_auto_run()
+
+func _update_menu_cam(delta: float) -> void:
+	menu_t += delta
+	var a := 0.9 + menu_t * 0.035
+	var r := mountain.R * 2.3 + 40.0
+	var h := mountain.H * 0.55 + 14.0
+	menu_cam.global_position = mountain.center + Vector3(sin(a) * r, h, cos(a) * r)
+	menu_cam.look_at(mountain.center + Vector3(0, mountain.H * 0.38, 0) + Vector3(cos(a), 0, -sin(a)) * mountain.R * 0.55, Vector3.UP)
+
+func _start_play() -> void:
+	if not in_menu or pause_menu.is_open():
+		return
+	in_menu = false
+	main_menu.fade_out()
+	rig.cam.make_current()
+	hud.set_game_visible(true)
+	Sfx.play("whoosh", null, -8.0, 0.8)
+	if GameState.data["play_time"] < 5.0:
+		hud.help_panel.visible = true
 
 ## Автозапуск для проверки: godot -- --shot=путь.png --scenario=dig
 func _auto_run() -> void:
@@ -136,22 +189,27 @@ func _auto_run() -> void:
 			shot = a.substr(7)
 		elif a.begins_with("--scenario="):
 			scenario = a.substr(11)
+		elif a.begins_with("--tool="):
+			GameState.data["tool_tier"] = int(a.substr(7))
 	if shot == "" and scenario == "":
 		return
 	hud.help_panel.visible = false
 	await get_tree().create_timer(1.0).timeout
+	if scenario != "menu":
+		_start_play()
+		hud.help_panel.visible = scenario == "help"
 	match scenario:
 		"dig", "pebble":
-			player.global_position = Vector3(20, 0, mountain.R - 6.0)
-			player.global_position.y = maxf(mountain.terrain.surface_y(20, mountain.R - 6.0), 0.0) + 1.0
-			rig.yaw = 0.3
-			rig.pitch = -0.3
-			rig.want_distance = 18.0
-			GameState.data["tool_tier"] = 4 if scenario == "dig" else 6
+			player.global_position = Vector3(16, 0, mountain.R + 4.0)
+			player.global_position.y = maxf(mountain.terrain.surface_y(16, mountain.R + 4.0), 0.0) + 1.0
+			rig.yaw = 0.2
+			rig.pitch = -0.12
+			if GameState.data["tool_tier"] <= 1:
+				GameState.data["tool_tier"] = 4 if scenario == "dig" else 6
 			player.refresh_tool()
 			await get_tree().create_timer(0.8).timeout
 			for i in 14:
-				var hit := _ray_from_screen(get_viewport().get_visible_rect().size * Vector2(0.5, 0.42))
+				var hit := _ray_from_screen(get_viewport().get_visible_rect().size * 0.5)
 				if not hit.is_empty():
 					next_dig = 0.0
 					_try_dig(hit)
@@ -162,8 +220,29 @@ func _auto_run() -> void:
 			shop.toggle()
 		"top":
 			player.global_position = Vector3(0, mountain.terrain.surface_y(0, 0) + 1.0, 0)
-			rig.want_distance = 40.0
-			rig.pitch = -0.5
+			rig.pitch = -0.25
+		"vm":
+			player.refresh_tool()
+			rig.pitch = 0.35
+			await get_tree().create_timer(0.5).timeout
+		"swing":
+			player.refresh_tool()
+			rig.pitch = 0.35
+			await get_tree().create_timer(0.5).timeout
+			player.swing(GameState.tool()["style"], player.global_position + rig.forward() * 10.0, 3.0)
+			await get_tree().create_timer(0.62 * 2.85).timeout
+			var img2 := get_viewport().get_texture().get_image()
+			img2.save_png(shot)
+			print("SHOT ", shot)
+			get_tree().quit()
+			return
+		"meadow":
+			player.global_position = Vector3(30, 1, 170)
+			rig.yaw = 0.15
+			rig.pitch = 0.02
+		"tp":
+			rig.set_first_person(false)
+			rig.pitch = -0.2
 	await get_tree().create_timer(1.5).timeout
 	if shot != "":
 		var img := get_viewport().get_texture().get_image()
@@ -192,6 +271,12 @@ func _build_target_ring() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not ready_done:
 		return
+	if in_menu:
+		if event.is_action_pressed("console"):
+			console.toggle()
+		elif event.is_action_pressed("menu") and pause_menu.is_open():
+			pause_menu.toggle()
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		lmb_held = event.pressed and not _ui_blocking()
 	if event.is_action_pressed("console"):
@@ -206,7 +291,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif hud.help_panel.visible:
 			hud.toggle_help()
 		else:
-			rig.release_mouse()
 			pause_menu.toggle()
 	elif event.is_action_pressed("fullscreen"):
 		GameState.set_setting("fullscreen", not GameState.setting("fullscreen"))
@@ -225,6 +309,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("pickup"):
 		if not pebbles.try_pickup():
 			pass
+	elif event.is_action_pressed("view"):
+		rig.set_first_person(not rig.first_person)
+		GameState.set_setting("view", "fp" if rig.first_person else "tp")
+		pause_menu.sync_view(rig.first_person)
+		Sfx.play("click")
 
 func _input(event: InputEvent) -> void:
 	# отпускание ЛКМ ловим всегда (даже над интерфейсом)
@@ -248,7 +337,16 @@ func _on_hud_button(action: String) -> void:
 func _process(delta: float) -> void:
 	if not ready_done:
 		return
-	player.input_enabled = not console.is_open()
+	if in_menu:
+		_update_menu_cam(delta)
+		player.input_enabled = false
+		if DisplayServer.get_name() != "headless":
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		return
+	player.input_enabled = not console.is_open() and not _ui_blocking()
+	rig.set_mouse_enabled(not _ui_blocking())
+	if _ui_blocking():
+		lmb_held = false
 	var aim := _mouse_ray()
 	_update_target(aim)
 	if lmb_held and not _ui_blocking():
@@ -274,32 +372,42 @@ func _process(delta: float) -> void:
 		laser_t -= delta
 		if laser_t <= 0.0 and laser:
 			laser.visible = false
-	var prompt := ""
+	var prompt := ["", ""]
 	if not player.carrying and pebbles.nearest_pickup(player.global_position + Vector3(0, 1.5, 0)) >= 0:
-		prompt = "F — подобрать камешек"
+		prompt = ["F", "Подобрать камешек"]
 	elif world.near_processor(player.global_position) and GameState.bag_count() <= 0.0:
-		prompt = "Переработчик: принеси камни"
+		prompt = ["", "Переработчик: принеси камни — они продадутся сами"]
 	elif player.global_position.distance_to(Vector3(62, 0, 128)) < 12.0:
-		prompt = "B — открыть лавку"
+		prompt = ["B", "Открыть лавку"]
+	var aim_kind := _aim_kind(aim)
+	var markers := [
+		{"pos": world.processor_intake, "label": "Переработчик", "color": Color8(255, 200, 70)},
+		{"pos": Vector3(62, 0, 128), "label": "Лавка", "color": Color8(240, 110, 90)},
+		{"pos": Config.pebble["hall_pos"], "label": "Зал славы", "color": Color8(255, 230, 150) if player.carrying else Color8(200, 190, 255)},
+		{"pos": mountain.center, "label": "Гора", "color": Color8(150, 220, 140)},
+	]
+	if pebbles.arrow_target != null:
+		markers.append({"pos": pebbles.arrow_target, "label": "Сигнал", "color": Color8(255, 90, 90) if pebbles.signal_real else Color8(120, 200, 255)})
 	hud.update_hud(delta, {
 		"number": mountain.number, "biome": mountain.biome["name"], "move": mountain.move_progress(),
 		"goal": Config.move_goal_for(mountain.number), "pebble": pebbles.state, "combo": combo, "prompt": prompt,
 		"detector_on": pebbles.detector_on, "signal": pebbles.signal_strength, "signal_real": pebbles.signal_real,
 		"detector_name": pebbles.detector_def()["name"], "scan_cd": scanner.cooldown_left,
+		"aim_active": aim_kind != "" and not _ui_blocking(), "aim_color": target_mat.emission,
+		"yaw": rig.yaw, "player_pos": player.global_position, "markers": markers,
 	})
 
 ## Луч из камеры через курсор: {position, normal, collider} или пусто
 func _mouse_ray() -> Dictionary:
-	if rig.rotating:
-		var c := get_viewport().get_visible_rect().size * 0.5
-		return _ray_from_screen(c)
-	return _ray_from_screen(get_viewport().get_mouse_position())
+	# прицел всегда в центре экрана
+	return _ray_from_screen(get_viewport().get_visible_rect().size * 0.5)
 
 func _ray_from_screen(sp: Vector2) -> Dictionary:
 	var cam := rig.cam
 	var from := cam.project_ray_origin(sp)
 	var dir := cam.project_ray_normal(sp)
 	var q := PhysicsRayQueryParameters3D.create(from, from + dir * 400.0, 1 | 2 | 8)
+	q.exclude = [player.get_rid()]
 	return get_world_3d().direct_space_state.intersect_ray(q)
 
 func _aim_kind(hit: Dictionary) -> String:
@@ -334,7 +442,7 @@ func _update_target(hit: Dictionary) -> void:
 	target_mat.emission = col
 	target_ring.visible = true
 	target_ring.global_position = pos + n * 0.15
-	var r: float = tool["dig_radius"] if kind != "node" else 1.2
+	var r: float = minf(tool["dig_radius"], 6.0) * 0.7 if kind != "node" else 1.2
 	target_ring.scale = Vector3.ONE * maxf(r, 1.0)
 	var up := n
 	var side := Vector3.RIGHT if absf(up.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
@@ -372,6 +480,7 @@ func _try_dig(hit: Dictionary) -> void:
 	var mult: float = 1.0 + minf(combo, Config.combo["max"]) * Config.combo["bonus_per_hit"]
 	var style: String = tool["style"]
 	player.swing(style, pos, float(tool["cooldown"]))
+	hud.pulse_hit()
 	var target: Object = hit["collider"]
 	var normal: Vector3 = hit["normal"]
 	var delay: float = tool.get("delay", player.swing_len * player.impact_fraction(style))
@@ -498,7 +607,7 @@ func _throw_dynamite(target: Vector3, time: float) -> void:
 	for i in 3:
 		Models.cyl(d, 0.2, 0.2, 1.2, Color.WHITE, Vector3(-0.22 + i * 0.22, 0, 0), Vector3.ZERO, 8, red)
 	Models.ball(d, 0.12, Color.WHITE, Vector3(0, 0.75, 0), 6, Models.glow_mat(Color8(255, 200, 80), 6.0))
-	var from := player.hand_r.global_position
+	var from := _hand_pos()
 	d.global_position = from
 	Sfx.play("whoosh", from, -4.0, 0.8)
 	var mid := from.lerp(target, 0.5) + Vector3(0, 6.0 + from.distance_to(target) * 0.15, 0)
@@ -522,6 +631,12 @@ func _black_hole_fx(target: Vector3, time: float) -> void:
 	tw.tween_property(b, "scale", Vector3.ONE * 0.05, time * 0.25).set_ease(Tween.EASE_IN)
 	tw.tween_callback(b.queue_free)
 
+## Откуда вылетает динамит / луч: из руки перед камерой или из руки персонажа
+func _hand_pos() -> Vector3:
+	if rig.first_person and viewmodel:
+		return viewmodel.grip.global_position + rig.forward() * 0.6
+	return player.hand_r.global_position
+
 func _laser_fx(target: Vector3) -> void:
 	if laser == null:
 		laser = MeshInstance3D.new()
@@ -534,7 +649,8 @@ func _laser_fx(target: Vector3) -> void:
 		laser.material_override = Models.glow_mat(Color8(90, 230, 255), 6.0, 0.9)
 		laser.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(laser)
-	var from := player.hand_r.global_position + (target - player.hand_r.global_position).normalized() * 1.5
+	var hp := _hand_pos()
+	var from := hp + (target - hp).normalized() * (0.6 if rig.first_person else 1.5)
 	var mid := (from + target) * 0.5
 	var length := from.distance_to(target)
 	laser.visible = true
@@ -717,6 +833,7 @@ func _on_command(text: String) -> void:
 			loot.clear()
 			mountain.generate(mountain.number, randi() % 100000 + 1)
 			pebbles.setup()
+			world.set_mountain(mountain)
 			world.set_trophy(false)
 			shield_notified = false
 			player.global_position = Config.mountain["spawn_pos"] + Vector3(0, 1, 0)
