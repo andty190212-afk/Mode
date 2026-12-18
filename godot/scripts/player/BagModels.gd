@@ -81,9 +81,19 @@ static func cart(bag: Dictionary) -> Node3D:
 		Models.box(holder, Vector3(1.6, 0.3, 0.8), Color.WHITE, Vector3(0, 0.5, 0), Vector3.ZERO, Models.metal_mat(Color8(80, 70, 100), 0.3))
 	elif bag["kind"] == "barrow":
 		# тачка: металлическое корыто, одно колесо, деревянные ручки
-		Models.box(holder, Vector3(1.9, 0.9, 2.4), Color.WHITE, Vector3(0, 1.3, -0.1), Vector3(0.08, 0, 0), body, 0.3)
-		Models.box(holder, Vector3(2.0, 0.12, 2.5), Color.WHITE, Vector3(0, 1.76, -0.06), Vector3(0.08, 0, 0), steel, 0.06)
-		Models.box(holder, Vector3(1.6, 0.1, 2.1), Color.WHITE, Vector3(0, 1.0, -0.1), Vector3(0.08, 0, 0), Models.mat(Color8(90, 80, 72), 0.95, 0.0, 0.0, false, "stone"), 0.0)
+		var tub := Node3D.new()
+		tub.position = Vector3(0, 1.3, -0.1)
+		tub.rotation = Vector3(0.08, 0, 0)
+		holder.add_child(tub)
+		Models.box(tub, Vector3(1.6, 0.15, 2.0), Color.WHITE, Vector3(0, -0.4, 0), Vector3.ZERO, body, 0.06)
+		for x in [-1.0, 1.0]:
+			Models.box(tub, Vector3(0.1, 0.95, 2.3), Color.WHITE, Vector3(x * 0.88, 0.0, 0), Vector3(0, 0, -x * 0.25), body, 0.04)
+		for z in [-1.0, 1.0]:
+			Models.box(tub, Vector3(1.9, 0.95, 0.1), Color.WHITE, Vector3(0, 0.0, z * 1.1), Vector3(z * 0.3, 0, 0), body, 0.04)
+		for x in [-1.0, 1.0]:
+			Models.box(tub, Vector3(0.12, 0.12, 2.6), Color.WHITE, Vector3(x * 1.0, 0.47, 0), Vector3.ZERO, steel, 0.05)
+		for z in [-1.0, 1.0]:
+			Models.box(tub, Vector3(2.1, 0.12, 0.12), Color.WHITE, Vector3(0, 0.47, z * 1.25), Vector3.ZERO, steel, 0.05)
 		for x in [-0.6, 0.6]:
 			Models.beam(holder, Vector3(x, 0.8, -1.3), Vector3(x * 1.05, 1.15, 2.7), 0.07, 0.07, wood, 8)
 			Models.cyl(holder, 0.085, 0.085, 0.45, Color.WHITE, Vector3(x * 1.05, 1.15, 2.55), Vector3(PI / 2 - 0.1, 0, 0), 8, Models.rubber())
