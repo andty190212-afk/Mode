@@ -34,6 +34,12 @@ var carrying := false
 var detector_on := false
 var input_enabled := true
 var was_on_floor := true
+var crouching := false
+var crouch_amt := 0.0          # 0 — стоит, 1 — присел (плавно)
+var body_shape: CapsuleShape3D
+var body_cs: CollisionShape3D
+const STAND_H := 5.0
+const CROUCH_H := 3.0
 var cart_pos := Vector3.ZERO
 
 func _ready() -> void:
@@ -44,10 +50,12 @@ func _ready() -> void:
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 1.0
-	cap.height = 5.0
+	cap.height = STAND_H
 	cs.shape = cap
-	cs.position = Vector3(0, 2.5, 0)
+	cs.position = Vector3(0, STAND_H * 0.5, 0)
 	add_child(cs)
+	body_shape = cap
+	body_cs = cs
 	_build_model()
 	refresh_tool()
 	refresh_bag()
@@ -212,6 +220,23 @@ func impact_fraction(style: String) -> float:
 # ----------------------------------------------------------------------
 # Движение
 # ----------------------------------------------------------------------
+func _set_capsule(h: float) -> void:
+	body_shape.height = h
+	body_cs.position = Vector3(0, h * 0.5, 0)
+
+## Можно ли встать: над головой нет потолка
+func _can_stand() -> bool:
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsShapeQueryParameters3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.95
+	cap.height = STAND_H - CROUCH_H + 1.9
+	q.shape = cap
+	q.transform = Transform3D(Basis(), global_position + Vector3(0, CROUCH_H + (STAND_H - CROUCH_H) * 0.5 + 0.05, 0))
+	q.collision_mask = collision_mask
+	q.exclude = [get_rid()]
+	return space.intersect_shape(q, 1).is_empty()
+
 func _physics_process(delta: float) -> void:
 	var g := float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 	if not is_on_floor():
@@ -226,14 +251,25 @@ func _physics_process(delta: float) -> void:
 			dir = (right * iv.x - fwd * iv.y)
 			if dir.length() > 1.0:
 				dir = dir.normalized()
+		var want_crouch := Input.is_action_pressed("crouch")
+		if want_crouch != crouching:
+			if want_crouch or _can_stand():
+				crouching = want_crouch
+				_set_capsule(CROUCH_H if crouching else STAND_H)
 		if Input.is_action_just_pressed("jump") and is_on_floor():
-			velocity.y = JUMP_VELOCITY
-			Sfx.play("jump", global_position, -6.0)
+			if crouching and _can_stand():
+				crouching = false
+				_set_capsule(STAND_H)
+			if not crouching:
+				velocity.y = JUMP_VELOCITY
+				Sfx.play("jump", global_position, -6.0)
 	var spd := GameState.walk_speed()
 	var frac := GameState.bag_count() / maxf(GameState.capacity(), 1.0)
 	spd *= 1.0 - float(Config.speed["full_bag_slowdown"]) * clampf(frac, 0.0, 1.0)
 	if carrying:
 		spd *= float(Config.pebble["carry_slow"])
+	if crouching:
+		spd *= 0.45
 	var hv := Vector3(velocity.x, 0, velocity.z)
 	var want := dir * spd
 	hv = hv.move_toward(want, ACCEL * delta * (1.0 if is_on_floor() else 0.45))
@@ -282,7 +318,13 @@ func _animate(delta: float) -> void:
 		leg_l.rotation.x = leg_a
 		leg_r.rotation.x = -leg_a
 	var t := Time.get_ticks_msec() / 1000.0
-	torso.position.y = 2.0 + absf(cos(walk_phase)) * amp * 0.25 + sin(t * 2.0) * 0.03
+	crouch_amt = move_toward(crouch_amt, 1.0 if crouching else 0.0, delta * 7.0)
+	var ca := crouch_amt
+	leg_l.position.y = 2.0 - 1.0 * ca
+	leg_r.position.y = 2.0 - 1.0 * ca
+	leg_l.scale.y = 1.0 - 0.5 * ca
+	leg_r.scale.y = 1.0 - 0.5 * ca
+	torso.position.y = 2.0 - 1.0 * ca + absf(cos(walk_phase)) * amp * 0.25 + sin(t * 2.0) * 0.03
 	torso.rotation.x = -amp * 0.12
 	# руки
 	var arm_l_x := -leg_a * 0.8

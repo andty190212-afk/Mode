@@ -91,7 +91,8 @@ func _process(delta: float) -> void:
 	if target:
 		var tp := target.global_position
 		# глаза догоняют ступеньки плавно, но не отстают при прыжке
-		var want_eye := tp.y + EYE_HEIGHT
+		var crouch: float = target.crouch_amt if "crouch_amt" in target else 0.0
+		var want_eye := tp.y + EYE_HEIGHT - crouch * 1.9
 		if absf(want_eye - eye_y) > 6.0:
 			eye_y = want_eye
 		eye_y = lerpf(eye_y, want_eye, 1.0 - exp(-delta * 22.0))

@@ -121,6 +121,56 @@ func wake_near(pos: Vector3, radius: float) -> void:
 			if is_instance_valid(b) and b.global_position.distance_squared_to(pos) < r2:
 				b.sleeping = false)
 
+## Взрыв: толкает камни и обломки от центра (strength < 0 — тянет к центру)
+func blast(center: Vector3, radius: float, strength: float) -> void:
+	var r2 := radius * radius
+	var bodies: Array = []
+	for p in pieces:
+		if p["state"] != "home":
+			bodies.append(p["node"])
+	for d in debris_list:
+		bodies.append(d["node"])
+	for b in bodies:
+		var rb := b as RigidBody3D
+		if not is_instance_valid(rb):
+			continue
+		var off := rb.global_position - center
+		var d2 := off.length_squared()
+		if d2 > r2:
+			continue
+		var k := 1.0 - sqrt(d2) / radius
+		var dir := (off.normalized() if d2 > 0.01 else Vector3.UP) + Vector3(0, 0.6 if strength > 0.0 else 0.2, 0)
+		rb.sleeping = false
+		rb.apply_central_impulse(dir.normalized() * strength * k * rb.mass)
+
+## Игрок пинает камни ногами (капсула игрока с ними не сталкивается — толкаем сами)
+func _kick(ppos_feet: Vector3, pvel: Vector3) -> void:
+	var hv := Vector3(pvel.x, 0, pvel.z)
+	var spd := hv.length()
+	if spd < 2.0:
+		return
+	for p in pieces:
+		if p["state"] == "home":
+			continue
+		_kick_one(p["node"], float(p["size"]), ppos_feet, hv, spd)
+	for d in debris_list:
+		_kick_one(d["node"], float(d["size"]), ppos_feet, hv, spd)
+
+func _kick_one(rb: RigidBody3D, size: float, feet: Vector3, hv: Vector3, spd: float) -> void:
+	if not is_instance_valid(rb):
+		return
+	var off := rb.global_position - feet
+	if off.y > 2.2 or off.y < -1.5:
+		return
+	off.y = 0.0
+	var reach := 1.3 + size * 0.45
+	if off.length_squared() > reach * reach:
+		return
+	var away := off.normalized() if off.length() > 0.05 else hv.normalized()
+	var dir := (hv.normalized() * 0.7 + away * 0.6).normalized() + Vector3(0, 0.35, 0)
+	rb.sleeping = false
+	rb.apply_central_impulse(dir * spd * 0.55 * rb.mass)
+
 ## Камни сразу летят в рюкзак (грави-пушка, чёрная дыра). Если не влезли — падают на землю.
 func direct(origin: Vector3, stones: float, value: float, color: Color) -> void:
 	var taken := GameState.add_to_bag(stones, value)
@@ -211,6 +261,8 @@ func _physics_process(delta: float) -> void:
 		elif age > life - 0.6:
 			var m: Node3D = d["mesh"]
 			m.scale = m.scale.lerp(Vector3.ZERO, delta * 5.0)
+	if player and "velocity" in player:
+		_kick(player.global_position, player.velocity)
 	# магнит
 	magnet_timer -= delta
 	if magnet_timer <= 0.0 and player:

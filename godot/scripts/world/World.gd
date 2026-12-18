@@ -77,8 +77,8 @@ func _build_environment() -> void:
 	env.ssil_radius = 6.0
 	env.ssil_intensity = 0.8
 	env.fog_enabled = true
-	env.fog_density = 0.0008
-	env.fog_aerial_perspective = 0.45
+	env.fog_density = 0.0006
+	env.fog_aerial_perspective = 0.35
 	env.fog_sky_affect = 0.25
 	env.fog_sun_scatter = 0.25
 	env.adjustment_enabled = true
@@ -142,11 +142,11 @@ func apply_quality(q: int) -> void:
 	env.glow_enabled = q >= 1
 	# объёмный туман и глобальное освещение — только Forward+ (на «Совместимости» игнорируются)
 	env.volumetric_fog_enabled = q >= 2
-	env.volumetric_fog_density = 0.0045
+	env.volumetric_fog_density = 0.0012
 	env.volumetric_fog_anisotropy = 0.55
 	env.volumetric_fog_length = [64.0, 64.0, 96.0, 160.0][q]
 	env.volumetric_fog_detail_spread = 2.0
-	env.volumetric_fog_ambient_inject = 0.25
+	env.volumetric_fog_ambient_inject = 0.1
 	env.volumetric_fog_sky_affect = 0.0
 	env.sdfgi_enabled = q >= 3
 	env.sdfgi_use_occlusion = true
@@ -333,21 +333,8 @@ func _build_decor() -> void:
 	rock_mat.set_shader_parameter("noise_tex", VoxelTerrain.detail_noise_texture())
 	var rock_mm := _multimesh(Models.rock_mesh(1.0, 9), rock_mat)
 	_fill_mm(rock_mm, rock_l, rock_c)
-	# дальние горы на горизонте (два слоя, растворяются в дымке)
-	for layer in 2:
-		var far_mm := _multimesh(_cone_mesh(1.0, 1.0, 7), _tint_mat(Color8(118, 138, 150) if layer == 0 else Color8(140, 160, 176), 1.0))
-		var fars := []
-		var fcols := []
-		var n := 30 if layer == 0 else 26
-		for i in n:
-			var a := float(i) / n * TAU + rng.randf() * 0.12
-			var r := rng.randf_range(820.0, 1000.0) if layer == 0 else rng.randf_range(1150.0, 1400.0)
-			var w := rng.randf_range(110.0, 240.0) * (1.0 + layer * 0.5)
-			var h := rng.randf_range(80.0, 210.0) * (1.0 + layer * 0.4)
-			fars.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, h, w)), Vector3(cos(a) * r, h * 0.5 - 6.0, sin(a) * r)))
-			fcols.append(Color(1, 1, 1))
-		_fill_mm(far_mm, fars, fcols)
-		far_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# горный хребет на горизонте: зелёные склоны, скалы, снег на пиках
+	_build_mountain_range()
 	# цветы
 	var flower_cols := [Color8(255, 235, 120), Color8(255, 255, 255), Color8(230, 120, 200), Color8(140, 170, 255), Color8(255, 150, 90)]
 	var flower_mm := _multimesh(_ico_mesh(0.22), _tint_mat(Color.WHITE, 0.6))
@@ -397,6 +384,86 @@ func _cyl_mesh(rt: float, rb: float, h: float, seg: int) -> CylinderMesh:
 	m.radial_segments = seg
 	m.rings = 1
 	return m
+
+## Кольцо гор вокруг долины: гребни из шума, цвет по высоте и крутизне
+func _build_mountain_range() -> void:
+	var nz := FastNoiseLite.new()
+	nz.seed = 77
+	nz.noise_type = FastNoiseLite.TYPE_PERLIN
+	nz.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	nz.fractal_octaves = 5
+	nz.frequency = 0.0022
+	var nb := FastNoiseLite.new()
+	nb.seed = 78
+	nb.frequency = 0.0009
+	var A := 288
+	var RR := 44
+	var r0 := 620.0
+	var r1 := 1650.0
+	var hf := func(x: float, z: float) -> float:
+		var r := Vector2(x, z).length()
+		var t := clampf((r - r0) / (r1 - r0), 0.0, 1.0)
+		var env := smoothstep(0.0, 0.28, t) * (0.55 + 0.45 * t)
+		var ridge := (nz.get_noise_2d(x, z) + 1.0) * 0.5
+		var big := (nb.get_noise_2d(x, z) + 1.0) * 0.5
+		return env * (30.0 + pow(ridge, 1.7) * 240.0 * (0.45 + big)) - 8.0
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var norms := PackedVector3Array()
+	var snow := Color(0.93, 0.95, 0.98)
+	var rock := Color(0.42, 0.43, 0.46)
+	var rock2 := Color(0.5, 0.46, 0.42)
+	var green := Color(0.28, 0.42, 0.2)
+	var forest := Color(0.16, 0.28, 0.14)
+	for j in RR:
+		var tr := float(j) / (RR - 1)
+		var r := lerpf(r0, r1, pow(tr, 1.3))
+		for i in A:
+			var a := float(i) / A * TAU
+			var x := cos(a) * r
+			var z := sin(a) * r
+			var h: float = hf.call(x, z)
+			var e := 3.0
+			var n := Vector3(float(hf.call(x - e, z)) - float(hf.call(x + e, z)), 2.0 * e, float(hf.call(x, z - e)) - float(hf.call(x, z + e))).normalized()
+			var slope := 1.0 - n.y
+			var c := forest.lerp(green, smoothstep(10.0, 70.0, h))
+			c = c.lerp(rock.lerp(rock2, (nb.get_noise_2d(x * 3.0, z * 3.0) + 1.0) * 0.5), clampf(smoothstep(60.0, 140.0, h) + smoothstep(0.3, 0.6, slope), 0.0, 1.0))
+			var snow_line := 205.0 + nb.get_noise_2d(z, x) * 45.0
+			var sn := smoothstep(snow_line, snow_line + 30.0, h) * (1.0 - smoothstep(0.45, 0.75, slope))
+			c = c.lerp(snow, sn)
+			verts.append(Vector3(x, h, z))
+			norms.append(n)
+			cols.append(c)
+	var idx := PackedInt32Array()
+	for j in RR - 1:
+		for i in A:
+			var i2 := (i + 1) % A
+			var a0 := j * A + i
+			var a1 := j * A + i2
+			var b0 := (j + 1) * A + i
+			var b1 := (j + 1) * A + i2
+			idx.append_array([a0, b0, a1, a1, b0, b1])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.95
+	m.albedo_texture = Textures.albedo("stone")
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	m.uv1_scale = Vector3.ONE * 0.02
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.name = "MountainRange"
+	add_child(mi)
 
 func _cone_mesh(r: float, h: float, seg: int) -> Mesh:
 	return _flat(_cyl_mesh(0.0, r, h, seg))
@@ -765,7 +832,7 @@ func _update_daylight() -> void:
 	env.fog_light_color = fog
 	env.ambient_light_energy = lerpf(0.65, 0.38, nightf)
 	env.tonemap_exposure = lerpf(1.0, 1.55, nightf)
-	env.volumetric_fog_albedo = fog.lerp(Color.WHITE, 0.3)
+	env.volumetric_fog_albedo = fog
 	env.volumetric_fog_emission = Color(0.02, 0.025, 0.045) * nightf
 	sun.shadow_enabled = sun.light_energy > 0.03
 	# фонари
@@ -827,24 +894,26 @@ func _build_lanterns() -> void:
 		n.add_child(l)
 		lanterns.append(l)
 
-## Мягкое круглое пятнышко для частиц
-func _soft_dot() -> Texture2D:
-	var gt := GradientTexture2D.new()
-	gt.width = 32
-	gt.height = 32
-	gt.fill = GradientTexture2D.FILL_RADIAL
-	gt.fill_from = Vector2(0.5, 0.5)
-	gt.fill_to = Vector2(1.0, 0.5)
+func _glow_quad(size: float, tint: Color, strength: float) -> QuadMesh:
+	var q := QuadMesh.new()
+	q.size = Vector2(size, size)
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/particle_glow.gdshader")
+	m.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
+	m.set_shader_parameter("strength", strength)
+	q.material = m
+	return q
+
+func _fade_ramp(points: Array) -> Gradient:
 	var g := Gradient.new()
-	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(0, Color(1, 1, 1, 0))
 	g.set_color(1, Color(1, 1, 1, 0))
-	g.add_point(0.3, Color(1, 1, 1, 0.8))
-	gt.gradient = g
-	return gt
+	for p in points:
+		g.add_point(p[0], Color(p[1], p[1], p[1], 1))
+	return g
 
 ## Пылинки днём и светлячки ночью вокруг игрока
 func _build_ambient_particles() -> void:
-	var dot := _soft_dot()
 	motes = CPUParticles3D.new()
 	motes.amount = 90
 	motes.lifetime = 7.0
@@ -857,23 +926,9 @@ func _build_ambient_particles() -> void:
 	motes.gravity = Vector3(0, 0.02, 0)
 	motes.initial_velocity_min = 0.05
 	motes.initial_velocity_max = 0.25
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.045, 0.045)
-	var mm := StandardMaterial3D.new()
-	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mm.albedo_color = Color(1.0, 0.97, 0.85, 0.55)
-	mm.albedo_texture = dot
-	mm.vertex_color_use_as_albedo = true
-	qm.material = mm
-	motes.mesh = qm
-	var g := Gradient.new()
-	g.set_color(0, Color(1, 1, 1, 0))
-	g.set_color(1, Color(1, 1, 1, 0))
-	g.add_point(0.25, Color(1, 1, 1, 1))
-	g.add_point(0.75, Color(1, 1, 1, 1))
-	motes.color_ramp = g
+	motes.mesh = _glow_quad(0.07, Color(1.0, 0.96, 0.82), 0.5)
+	motes.color_ramp = _fade_ramp([[0.25, 1.0], [0.75, 1.0]])
+	motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(motes)
 	fireflies = CPUParticles3D.new()
 	fireflies.amount = 60
@@ -886,27 +941,9 @@ func _build_ambient_particles() -> void:
 	fireflies.gravity = Vector3.ZERO
 	fireflies.initial_velocity_min = 0.2
 	fireflies.initial_velocity_max = 0.7
-	fireflies.angular_velocity_min = -90.0
-	fireflies.angular_velocity_max = 90.0
-	var fq := QuadMesh.new()
-	fq.size = Vector2(0.22, 0.22)
-	var fm := StandardMaterial3D.new()
-	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	fm.albedo_color = Color(0.85, 1.0, 0.45)
-	fm.albedo_texture = dot
-	fm.vertex_color_use_as_albedo = true
-	fq.material = fm
-	fireflies.mesh = fq
-	var fg := Gradient.new()
-	fg.set_color(0, Color(1, 1, 1, 0))
-	fg.set_color(1, Color(1, 1, 1, 0))
-	fg.add_point(0.2, Color(2, 2, 2, 1))
-	fg.add_point(0.4, Color(0.3, 0.3, 0.3, 1))
-	fg.add_point(0.6, Color(2, 2, 2, 1))
-	fireflies.color_ramp = fg
+	fireflies.mesh = _glow_quad(0.3, Color(0.8, 1.0, 0.4), 3.0)
+	fireflies.color_ramp = _fade_ramp([[0.2, 1.0], [0.4, 0.15], [0.6, 1.0]])
+	fireflies.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	fireflies.emitting = false
 	add_child(fireflies)
 

@@ -55,7 +55,7 @@ func _setup_input() -> void:
 		"cam_left": [KEY_LEFT], "cam_right": [KEY_RIGHT],
 		"jump": [KEY_SPACE], "pickup": [KEY_F], "shop": [KEY_B], "detector": [KEY_Q], "scan": [KEY_E],
 		"help": [KEY_H], "menu": [KEY_ESCAPE], "console": [KEY_F1, KEY_QUOTELEFT], "fullscreen": [KEY_F11],
-		"view": [KEY_V],
+		"view": [KEY_V], "crouch": [KEY_CTRL, KEY_C],
 	}
 	for action in map.keys():
 		if not InputMap.has_action(action):
@@ -571,6 +571,8 @@ func _apply_hit(kind: String, target: Object, pos: Vector3, normal: Vector3, mul
 		loot.debris(pos, normal, color, n_deb, clampf(radius / 2.2, 0.7, 2.5))
 		loot.wake_near(pos, maxf(radius, depth))
 	if style == "throw" or style == "blackhole":
+		# взрыв раскидывает лежащие камни, чёрная дыра — затягивает
+		loot.blast(pos, radius * 2.5, 38.0 if style == "throw" else -30.0)
 		Sfx.play("boom", pos, 4.0, 1.0 if style == "throw" else 0.7)
 		fx.flash(pos + normal * 2.0, Color8(255, 190, 120) if style == "throw" else Color8(170, 80, 255), 8.0, radius * 4.0, 0.5)
 		fx.ring(pos + normal * 0.5, radius * 1.4, Color8(255, 210, 150), 0.6)
@@ -652,6 +654,7 @@ func _break_node(node: OreNode) -> void:
 	Sfx.play("crystal", pos, 0.0)
 	Sfx.play("hit", pos, 0.0, 0.8)
 	fx.gem_burst(pos, c)
+	loot.debris(pos, Vector3.UP, c.darkened(0.2), 10, 1.4)
 	fx.flash(pos, c, 4.0, 14.0, 0.5)
 	fx.shake(0.15)
 	GameState.data["ores_broken"] += 1

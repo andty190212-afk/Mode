@@ -139,6 +139,31 @@ func _run() -> void:
 	check(GameState.data["ores_broken"] == ores0 + 1, "руда расколота сильным инструментом")
 	check(main.loot.count() > loot0 or GameState.bag_count() > 0.0, "выпали самоцветы")
 
+	print("== Приседание и физика камней")
+	var pl: Player = main.player
+	pl.global_position = _surface_point(0, 120) + Vector3(0, 1, 0)
+	await wait(0.4)
+	var eye0: float = main.rig.global_position.y - pl.global_position.y
+	Input.action_press("crouch")
+	await wait(0.5)
+	check(pl.crouching and pl.body_shape.height < 4.0, "Ctrl — игрок присел")
+	var eye1: float = main.rig.global_position.y - pl.global_position.y
+	check(eye1 < eye0 - 1.0, "камера опустилась (%.1f → %.1f)" % [eye0, eye1])
+	Input.action_release("crouch")
+	await wait(0.5)
+	check(not pl.crouching and pl.body_shape.height > 4.5, "встал обратно")
+	# взрыв раскидывает камни
+	GameState.data["bag_count"] = GameState.capacity()
+	var stone_at := _surface_point(25, 115) + Vector3(0, 1, 0)
+	main.loot.spawn(stone_at, Vector3.ZERO, 3.0, 3.0, Color.GRAY, "", Color.WHITE, 1)
+	await wait(2.0)
+	var rb: RigidBody3D = main.loot.pieces[main.loot.pieces.size() - 1]["node"]
+	var before_p := rb.global_position
+	main.loot.blast(before_p + Vector3(1, -0.5, 0), 10.0, 38.0)
+	await wait(0.4)
+	check(rb.global_position.distance_to(before_p) > 2.0, "взрыв отбросил камень (%.1f)" % rb.global_position.distance_to(before_p))
+	GameState.data["bag_count"] = 0.0
+
 	print("== Удар через Main (игрок, луч, кулдаун)")
 	GameState.data["tool_tier"] = 4
 	p.refresh_tool()
