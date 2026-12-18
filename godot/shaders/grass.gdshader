@@ -24,9 +24,15 @@ void vertex() {
 	float gust = texture(noise_tex, origin.xz * 0.004 + vec2(TIME * 0.03, TIME * 0.017)).r;
 	float sway = sin(TIME * 1.7 + origin.x * 0.15 + origin.z * 0.11) * 0.5 + gust * 1.2 - 0.4;
 	vec3 wind = vec3(0.8, 0.0, 0.45) * sway * wind_strength * h * h;
-	VERTEX += (inverse(MODEL_MATRIX) * vec4(wind, 0.0)).xyz;
+	// ветер в мировых координатах → в локальные (без inverse(): при вырожденной матрице он даёт NaN)
+	vec3 sx = MODEL_MATRIX[0].xyz;
+	vec3 sy = MODEL_MATRIX[1].xyz;
+	vec3 sz = MODEL_MATRIX[2].xyz;
+	vec3 inv_s = vec3(1.0 / max(dot(sx, sx), 1e-6), 1.0 / max(dot(sy, sy), 1e-6), 1.0 / max(dot(sz, sz), 1e-6));
+	VERTEX += vec3(dot(wind, sx), dot(wind, sy), dot(wind, sz)) * inv_s;
 	dryness = smoothstep(0.5, 0.8, texture(noise_tex, origin.xz * 0.005).r) * 0.6;
-	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.65));
+	vec3 nn = mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.65);
+	NORMAL = length(nn) > 1e-5 ? normalize(nn) : vec3(0.0, 1.0, 0.0);
 }
 
 void fragment() {

@@ -307,6 +307,24 @@ static func rock_mesh(radius: float, seed: int) -> ArrayMesh:
 	for n in idxs.size():
 		st.add_vertex(verts[idxs[n]])
 	st.generate_normals()  # без индексов = плоские грани
+	# чистим нормали: у вырожденных треугольников на полюсах они нулевые (на Vulkan → NaN → чёрные точки)
+	var tmp := st.commit_to_arrays()
+	var nv: PackedVector3Array = tmp[Mesh.ARRAY_VERTEX]
+	var nn: PackedVector3Array = tmp[Mesh.ARRAY_NORMAL]
+	st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for vi in range(0, nv.size(), 3):
+		var a0 := nv[vi]
+		var a1 := nv[vi + 1]
+		var a2 := nv[vi + 2]
+		if (a1 - a0).cross(a2 - a0).length_squared() < 1e-12:
+			continue  # вырожденный треугольник — выбрасываем
+		for q in 3:
+			var n := nn[vi + q]
+			if not n.is_finite() or n.length_squared() < 1e-8:
+				n = nv[vi + q].normalized() if nv[vi + q].length_squared() > 1e-8 else Vector3.UP
+			st.set_normal(n.normalized())
+			st.add_vertex(nv[vi + q])
 	var mesh := st.commit()
 	_meshes[key] = mesh
 	return mesh
@@ -324,6 +342,19 @@ static func crystal(parent: Node3D, radius: float, height: float, color: Color, 
 	cyl(root, radius, radius * 0.9, height, color, Vector3(0, height * 0.5, 0), Vector3.ZERO, 6, m)
 	cyl(root, 0.0, radius, height * 0.45, color, Vector3(0, height + height * 0.225, 0), Vector3.ZERO, 6, m)
 	return root
+
+static var _plain := {}
+## Простой материал камня без текстур и карт нормалей (для мелких физических камней)
+static func plain_rock(color: Color) -> StandardMaterial3D:
+	var c := Color(snappedf(color.r, 0.04), snappedf(color.g, 0.04), snappedf(color.b, 0.04))
+	var key := c.to_html()
+	if _plain.has(key):
+		return _plain[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.95
+	_plain[key] = m
+	return m
 
 static var _puff: ImageTexture
 ## Мягкое круглое облачко для частиц (дым, пыль, искры) — вместо квадратиков

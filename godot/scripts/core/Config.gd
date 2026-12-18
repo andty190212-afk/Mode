@@ -3,7 +3,7 @@ extends Node
 ## Перенесено из Roblox-версии (src/ReplicatedStorage/GameConfig.lua). Единицы длины — «studs» (как в Roblox),
 ## персонаж ~5 единиц ростом.
 
-const VERSION := "0.2.7"
+const VERSION := "0.2.8"
 
 # ----------------------------------------------------------------------
 # ИНСТРУМЕНТЫ

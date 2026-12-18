@@ -50,7 +50,7 @@ func _burst(pos: Vector3, color: Color, amount: int, lifetime: float, vel_min: f
 	var curve := Curve.new()
 	curve.add_point(Vector2(0, 0.6))
 	curve.add_point(Vector2(0.2, 1.0))
-	curve.add_point(Vector2(1, 0.0))
+	curve.add_point(Vector2(1, 0.05))
 	p.scale_amount_curve = curve
 	var grad := Gradient.new()
 	grad.set_color(0, Color(color, 0.95))

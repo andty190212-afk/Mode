@@ -90,6 +90,7 @@ func _build() -> void:
 	mountain.dug.connect(func(c: Vector3, r: float, _s: float, _m: int): world.grass.clear_radius(c, r))
 	loot = Loot.new()
 	add_child(loot)
+	loot.mountain = mountain
 	pebbles.loot = loot
 	player = Player.new()
 	add_child(player)

@@ -226,6 +226,7 @@ func clear_radius(center: Vector3, radius: float) -> void:
 			for i in pos.size():
 				var p := pos[i]
 				if p.distance_squared_to(center) < r2:
-					mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), p))
+					# прячем травинку глубоко под землю (нулевой масштаб давал NaN в шейдере → чёрные точки)
+					mm.set_instance_transform(i, Transform3D(Basis(), Vector3(p.x, -500.0, p.z)))
 					pos[i] = Vector3(1e9, 1e9, 1e9)
 			t["pos"] = pos

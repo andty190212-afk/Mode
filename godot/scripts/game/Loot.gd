@@ -12,6 +12,7 @@ const MAX_DEBRIS := 48
 
 var pieces: Array = []       # {node: RigidBody3D, mesh, stones, value, gem, state, born, target_t}
 var debris_list: Array = []  # {node, born, life}
+var mountain: Mountain
 var phys_mat: PhysicsMaterial
 var debris_mat: PhysicsMaterial
 var player: Node3D
@@ -75,7 +76,7 @@ func spawn(origin: Vector3, push: Vector3, stones: float, value: float, color: C
 			mi.material_override = Models.mat(gem_color, 0.15, 0.2, 1.4)
 		else:
 			mi.mesh = rock_meshes[randi() % rock_meshes.size()]
-			mi.material_override = Models.mat(color, 0.95)
+			mi.material_override = Models.plain_rock(color)
 		mi.scale = Vector3(randf_range(0.85, 1.15), randf_range(0.7, 0.95), randf_range(0.85, 1.15)) * size
 		add_child(body)
 		body.global_position = origin + Vector3(randf() - 0.5, randf() * 0.6, randf() - 0.5) * 1.5
@@ -97,7 +98,7 @@ func debris(origin: Vector3, normal: Vector3, color: Color, n: int, spread := 1.
 		var body := _body(size, DEBRIS_LAYER, 1 | 8, debris_mat, 0.2)
 		var mi := MeshInstance3D.new()
 		mi.mesh = rock_meshes[randi() % rock_meshes.size()]
-		mi.material_override = Models.mat(color.darkened(randf_range(0.0, 0.25)), 0.97)
+		mi.material_override = Models.plain_rock(color.darkened(randf_range(0.0, 0.25)))
 		mi.scale = Vector3(randf_range(0.7, 1.3), randf_range(0.5, 0.9), randf_range(0.7, 1.3)) * size
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		body.add_child(mi)
@@ -186,7 +187,7 @@ func direct(origin: Vector3, stones: float, value: float, color: Color) -> void:
 func fly_visual(from: Vector3, target, color: Color, size := 1.0, time := 0.45) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = rock_meshes[randi() % rock_meshes.size()]
-	mi.material_override = Models.mat(color, 0.95)
+	mi.material_override = Models.plain_rock(color)
 	mi.scale = Vector3.ONE * size * 0.7
 	add_child(mi)
 	mi.global_position = from
@@ -199,7 +200,7 @@ func fly_visual(from: Vector3, target, color: Color, size := 1.0, time := 0.45) 
 		var a := from.lerp(mid, t)
 		var b := mid.lerp(to, t)
 		mi.global_position = a.lerp(b, t)
-		mi.scale = Vector3.ONE * size * 0.7 * (1.0 - t * 0.6)
+		mi.scale = Vector3.ONE * size * 0.7 * (1.0 - t * 0.5)
 	, 0.0, 1.0, time).set_ease(Tween.EASE_IN)
 	tw.tween_callback(mi.queue_free)
 
@@ -236,13 +237,23 @@ func _physics_process(delta: float) -> void:
 			var mid := start.lerp(ppos, 0.5) + Vector3(0, 2.5, 0)
 			node.global_position = start.lerp(mid, t).lerp(mid.lerp(ppos, t), t)
 			var mesh: Node3D = p["mesh"]
-			mesh.scale *= (1.0 - delta * 1.5)
+			if mesh.scale.x > 0.25:
+				mesh.scale *= (1.0 - delta * 1.5)
 			if t >= 1.0:
 				node.queue_free()
 				pieces.remove_at(i)
 			continue
 		if node.global_position.y < -20.0:
 			p["stones"] = 0.0
+		# камни катятся по склону, но успокаиваются; у подножия горы быстро останавливаются
+		var age: float = now - p["born"]
+		if age > 0.8 and not node.freeze:
+			var off_mountain := false
+			if mountain:
+				var hd := Vector2(node.global_position.x - mountain.center.x, node.global_position.z - mountain.center.z).length()
+				off_mountain = hd > mountain.R + 4.0
+			node.linear_damp = 6.0 if off_mountain else (0.6 if age < 3.0 else 2.5)
+			node.angular_damp = 6.0 if off_mountain else 2.0
 		if now - p["born"] > lifetime or p["stones"] <= 0.0:
 			node.queue_free()
 			pieces.remove_at(i)
@@ -260,7 +271,9 @@ func _physics_process(delta: float) -> void:
 			debris_list.remove_at(i)
 		elif age > life - 0.6:
 			var m: Node3D = d["mesh"]
-			m.scale = m.scale.lerp(Vector3.ZERO, delta * 5.0)
+			m.scale = m.scale.lerp(m.scale * 0.5, delta * 3.0)
+			if m.scale.x < 0.08:
+				m.visible = false
 	if player and "velocity" in player:
 		_kick(player.global_position, player.velocity)
 	# магнит
