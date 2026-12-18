@@ -190,6 +190,7 @@ func _auto_run() -> void:
 	var scenario := ""
 	var tool_set := false
 	var time_arg := ""
+	var cmds: PackedStringArray = []
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot="):
 			shot = a.substr(7)
@@ -207,6 +208,8 @@ func _auto_run() -> void:
 			cam_pitch = float(a.substr(8))
 		elif a.begins_with("--time="):
 			time_arg = a.substr(7)
+		elif a.begins_with("--cmd="):
+			cmds = a.substr(6).split(";", false)
 	if shot == "" and scenario == "":
 		return
 	hud.help_panel.visible = false
@@ -214,6 +217,11 @@ func _auto_run() -> void:
 	if scenario != "menu":
 		_start_play()
 		hud.help_panel.visible = scenario == "help"
+	for c in cmds:
+		_on_command(c)
+		await get_tree().create_timer(0.3).timeout
+	if scenario == "console":
+		console.toggle()
 	match scenario:
 		"dig", "pebble":
 			player.global_position = Vector3(16, 0, mountain.R - 2.0)
@@ -880,7 +888,7 @@ func _on_command(text: String) -> void:
 		"help":
 			out = "coins N · tool N · bag N · magnet N · speed N · detector N · scanner N · maxall\n" + \
 				"tp hall|processor|mountain|top|pebble · pebble (где настоящий) · move P (0..1)\n" + \
-				"weak (трещина) · newmountain · fps · save · reset yes · time day|evening|night|0..1"
+				"mountain N · next · prev (другая гора/биом) · weak (трещина) · newmountain · fps · save · reset yes · time day|evening|night|0..1"
 		"time":
 			world.set_time_of_day(arg if arg != "" else "day")
 			out = "Время суток: %.2f" % world.day_t
@@ -934,6 +942,23 @@ func _on_command(text: String) -> void:
 			out = "Переезд: %d%%" % int(mountain.move_progress() * 100.0)
 		"weak":
 			out = "Трещина: %s" % ("есть" if mountain.spawn_weak_point() else "не нашлось места")
+		"mountain", "next", "prev":
+			var n := mountain.number
+			if cmd == "next": n += 1
+			elif cmd == "prev": n -= 1
+			else: n = int(arg) if arg != "" else n
+			n = clampi(n, 1, 99)
+			loot.clear()
+			mountain.generate(n, randi() % 100000 + 1)
+			pebbles.setup()
+			world.apply_biome(mountain.biome)
+			world.set_mountain(mountain)
+			world.set_trophy(false)
+			shield_notified = false
+			player.global_position = Config.mountain["spawn_pos"] + Vector3(0, 1, 0)
+			player.velocity = Vector3.ZERO
+			_save_mountain()
+			out = "Гора №%d · %s" % [n, mountain.biome["name"]]
 		"newmountain":
 			loot.clear()
 			mountain.generate(mountain.number, randi() % 100000 + 1)

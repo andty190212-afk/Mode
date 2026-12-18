@@ -21,10 +21,34 @@ func _ready() -> void:
 	panel = PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UiTheme.panel_box(Color(0.03, 0.04, 0.05, 0.92), 0))
 	panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	panel.custom_minimum_size = Vector2(0, 340)
+	panel.custom_minimum_size = Vector2(0, 420)
 	root.add_child(panel)
 	var v := VBoxContainer.new()
 	panel.add_child(v)
+	# быстрые кнопки админ-панели
+	var title := Label.new()
+	title.text = "АДМИН-ПАНЕЛЬ  ·  F1 — закрыть  ·  кнопки или команды ниже"
+	title.add_theme_font_size_override("font_size", 15)
+	title.modulate = Color(1.0, 0.85, 0.4)
+	v.add_child(title)
+	var rows := [
+		[["+1 млн монет", "coins 1000000"], ["+1 млрд монет", "coins 1000000000"], ["Всё на максимум", "maxall"],
+			["Переезд 100%", "move 1"], ["Трещина", "weak"]],
+		[["← Пред. гора", "prev"], ["След. гора →", "next"], ["К горе", "tp mountain"], ["На вершину", "tp top"],
+			["К камешку", "tp pebble"], ["Домой", "tp"], ["День", "time day"], ["Ночь", "time night"]],
+	]
+	for row in rows:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 6)
+		v.add_child(h)
+		for b in row:
+			var btn := Button.new()
+			btn.text = b[0]
+			btn.focus_mode = Control.FOCUS_NONE
+			btn.add_theme_font_size_override("font_size", 15)
+			var c: String = b[1]
+			btn.pressed.connect(func(): _run(c))
+			h.add_child(btn)
 	log_lbl = RichTextLabel.new()
 	log_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	log_lbl.scroll_following = true
@@ -53,8 +77,11 @@ func print_line(t: String) -> void:
 	log_lbl.append_text(t + "\n")
 
 func _submit(t: String) -> void:
-	t = t.strip_edges()
 	input.clear()
+	_run(t)
+
+func _run(t: String) -> void:
+	t = t.strip_edges()
 	if t == "":
 		return
 	history.append(t)

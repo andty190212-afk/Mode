@@ -249,3 +249,8 @@ func _run() -> void:
 	check(GameState.data["tool_tier"] == 11, "консоль: tool")
 	main._on_command("maxall")
 	check(GameState.data["bag_tier"] == Config.bags.size(), "консоль: maxall")
+	var n0: int = main.mountain.number
+	main._on_command("next")
+	check(main.mountain.number == n0 + 1 and main.mountain.biome["name"] == Config.biome_for(n0 + 1)["name"], "консоль: следующая гора")
+	main._on_command("prev")
+	check(main.mountain.number == n0, "консоль: предыдущая гора")
