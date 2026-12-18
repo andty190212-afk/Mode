@@ -22,7 +22,10 @@ void vertex() {
 	float small = sin(TIME * wind_speed * 4.5 + VERTEX.x * 3.1 + VERTEX.z * 2.3 + ph) * 0.5;
 	vec3 w = vec3(0.8, 0.0, 0.5) * big * wind_strength * hgt * 0.12;
 	w += vec3(0.3, 0.6, 0.3) * small * wind_strength * 0.35;
-	VERTEX += (inverse(mat3(MODEL_MATRIX)) * w);
+	vec3 sx = MODEL_MATRIX[0].xyz;
+	vec3 sy = MODEL_MATRIX[1].xyz;
+	vec3 sz = MODEL_MATRIX[2].xyz;
+	VERTEX += vec3(dot(w, sx) / max(dot(sx, sx), 1e-6), dot(w, sy) / max(dot(sy, sy), 1e-6), dot(w, sz) / max(dot(sz, sz), 1e-6));
 }
 
 void fragment() {
@@ -35,7 +38,7 @@ void fragment() {
 	ROUGHNESS = 0.72;
 	SPECULAR = 0.3;
 	// внутри кроны темнее
-	AO = clamp(0.55 + sway_h * 0.05, 0.55, 1.0);
+	AO = clamp(0.55 + max(sway_h, 0.0) * 0.05, 0.55, 1.0);
 	AO_LIGHT_AFFECT = 0.4;
 	BACKLIGHT = translucency * t.rgb * tint * 1.6;
 }

@@ -30,7 +30,7 @@ void vertex() {
 float seg(vec2 p, vec2 a, vec2 b) {
 	vec2 pa = p - a;
 	vec2 ba = b - a;
-	float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+	float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);   // круглые площадки: a == b
 	return length(pa - ba * h);
 }
 

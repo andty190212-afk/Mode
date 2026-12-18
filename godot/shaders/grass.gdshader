@@ -36,11 +36,13 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 tip = mix(tip_color, dry_color, dryness);
-	vec3 col = mix(base_color, tip, pow(h, 0.8)) * COLOR.rgb;
+	vec3 tip = mix(tip_color, dry_color, clamp(dryness, 0.0, 1.0));
+	// h интерполируется; при MSAA у корня травинки бывает чуть < 0, а pow(<0) = NaN → чёрная точка
+	float hh = clamp(h, 0.0, 1.0);
+	vec3 col = mix(base_color, tip, pow(hh, 0.8)) * COLOR.rgb;
 	ALBEDO = col;
 	ROUGHNESS = 0.9;
-	AO = mix(0.45, 1.0, h);
+	AO = mix(0.45, 1.0, hh);
 	AO_LIGHT_AFFECT = 0.5;
-	BACKLIGHT = vec3(0.25, 0.35, 0.12) * h;
+	BACKLIGHT = vec3(0.25, 0.35, 0.12) * hh;
 }

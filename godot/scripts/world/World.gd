@@ -65,7 +65,7 @@ func _build_environment() -> void:
 	env.glow_enabled = true
 	env.glow_intensity = 0.5
 	env.glow_strength = 1.0
-	env.glow_bloom = 0.05
+	env.glow_bloom = 0.0
 	env.glow_hdr_threshold = 1.6
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	env.ssao_enabled = true
@@ -80,7 +80,7 @@ func _build_environment() -> void:
 	env.fog_density = 0.0006
 	env.fog_aerial_perspective = 0.35
 	env.fog_sky_affect = 0.25
-	env.fog_sun_scatter = 0.25
+	env.fog_sun_scatter = 0.12
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.2
 	env.adjustment_contrast = 1.06
@@ -141,7 +141,7 @@ func apply_quality(q: int) -> void:
 	env.ssil_enabled = q >= 3
 	env.glow_enabled = q >= 1
 	# объёмный туман и глобальное освещение — только Forward+ (на «Совместимости» игнорируются)
-	env.volumetric_fog_enabled = q >= 2
+	env.volumetric_fog_enabled = q >= 3
 	env.volumetric_fog_density = 0.0012
 	env.volumetric_fog_anisotropy = 0.55
 	env.volumetric_fog_length = [64.0, 64.0, 96.0, 160.0][q]
@@ -154,7 +154,7 @@ func apply_quality(q: int) -> void:
 	env.sdfgi_min_cell_size = 0.4
 	env.sdfgi_energy = 0.8
 	RenderingServer.environment_set_volumetric_fog_volume_size(128 if q >= 3 else 64, 64)
-	RenderingServer.environment_set_volumetric_fog_filter_active(q >= 2)
+	RenderingServer.environment_set_volumetric_fog_filter_active(q >= 3)
 	if grass:
 		grass.set_quality(q)
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q >= 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
