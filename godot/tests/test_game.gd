@@ -275,3 +275,60 @@ func _run() -> void:
 	check(GameState.coins() >= c0 + Config.completion_reward_for(nb), "награда за гору")
 	check(not main.finale_running and absf(main.mountain.position.y) < 0.01, "финал закончился")
 	check(main.mountain.heart.shield and not main.mountain.heart_open, "у новой горы снова щит")
+
+	print("== Конвейер")
+	var cv: Conveyor = main.conveyor
+	cv.clear_all()
+	GameState.data["layout"] = ""
+	var too_close := cv.place("hopper", cv.to_cell(Vector3(0, 0, main.mountain.R + 2.0)), 0)
+	check(too_close != "", "у самой горы строить нельзя (%s)" % too_close)
+	main._on_command("beltdemo")
+	cv._rebuild_paths()
+	var hk: Vector2i = cv.hoppers.keys()[0]
+	check(cv.hoppers.size() == 1 and cv.grid.size() > 8, "линия построена (%d деталей)" % cv.grid.size())
+	check(cv.hoppers[hk]["ok"], "путь от воронки доходит до переработчика")
+	check(int(cv.hoppers[hk]["crushers"]) == 1, "дробилка на линии")
+	var coins_b := GameState.coins()
+	var del_b: float = main.mountain.delivered
+	cv.add_to_hopper(hk, 100.0, 300.0)
+	await wait(14.0)
+	check(cv.hoppers[hk]["buffer"] <= 0.0 and cv.items.is_empty(), "все камни доехали")
+	check(GameState.coins() >= coins_b + 300.0 * 1.25 * 0.96, "монеты за конвейер с бонусом дробилки (%.0f)" % (GameState.coins() - coins_b))
+	check(main.mountain.delivered >= del_b + 99.0, "гора двигается от конвейера")
+	var first: Vector2i = hk + Vector2i(0, 1)
+	cv.rotate_piece(first, 1)
+	cv._rebuild_paths()
+	check(not cv.hoppers[hk]["ok"], "повёрнутая лента рвёт путь")
+	cv.rotate_piece(first, 0)
+	var n_pieces := cv.grid.size()
+	cv.save_layout()
+	cv.restore()
+	cv._rebuild_paths()
+	check(cv.grid.size() == n_pieces and cv.hoppers[hk]["ok"], "схема восстановлена из сохранения")
+	var c_before := GameState.coins()
+	cv.remove(first)
+	check(GameState.coins() == c_before + 150.0, "снос возвращает деньги")
+	GameState.data["bag_count"] = 50.0
+	GameState.data["bag_value"] = 150.0
+	main.player.global_position = cv.cell_center(hk) + Vector3(3, 1, -2)
+	await wait(1.0)
+	check(GameState.bag_count() == 0.0 and cv.hoppers[hk]["buffer"] > 0.0, "рюкзак высыпается в воронку")
+	var g0 := cv.grid.size()
+	cv.set_build(true)
+	cv.select(0)
+	var sc := Vector2i(-30, 40)
+	for zz in range(30, 70):
+		var free_row := true
+		for kx in 6:
+			if cv.check_cell(Vector2i(-30, zz) + Vector2i(kx, 0)) != "":
+				free_row = false
+		if free_row:
+			sc = Vector2i(-30, zz)
+			break
+	cv.update_aim({"position": cv.cell_center(sc)})
+	cv.press()
+	cv.update_aim({"position": cv.cell_center(sc + Vector2i(5, 0))})
+	cv.drag_update()
+	cv.release()
+	cv.set_build(false)
+	check(cv.grid.size() == g0 + 6 and int(cv.grid[sc]["dir"]) == 1 and int(cv.grid[sc + Vector2i(5, 0)]["dir"]) == 1, "протяжка мышью ставит линию по ходу (%d)" % (cv.grid.size() - g0))

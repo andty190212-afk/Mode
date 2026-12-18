@@ -3,7 +3,7 @@ extends Node
 ## Перенесено из Roblox-версии (src/ReplicatedStorage/GameConfig.lua). Единицы длины — «studs» (как в Roblox),
 ## персонаж ~5 единиц ростом.
 
-const VERSION := "0.3.1"
+const VERSION := "0.3.2"
 
 # ----------------------------------------------------------------------
 # ИНСТРУМЕНТЫ
@@ -88,6 +88,34 @@ var mountain := {
 	"node_base": 70, "node_per_mountain": 12,
 	"completion_reward": 25000.0, "completion_growth": 2.5,
 }
+
+# ----------------------------------------------------------------------
+# КОНВЕЙЕРЫ: игрок сам строит линию от воронки до переработчика (режим стройки — C)
+# ----------------------------------------------------------------------
+var belt := {
+	"cell": 4.0, "build_radius": 300.0, "mountain_gap": 12.0,
+	"pieces": [
+		{"kind": "belt", "name": "Лента", "price": 150, "max": 90, "desc": "Везёт камни туда, куда смотрит стрелка"},
+		{"kind": "hopper", "name": "Приёмная воронка", "price": 2500, "max": 3, "desc": "Встань рядом — рюкзак высыпется сюда"},
+		{"kind": "booster", "name": "Ускоритель", "price": 4000, "max": 12, "desc": "Камни едут вдвое быстрее"},
+		{"kind": "crusher", "name": "Дробилка", "price": 60000, "max": 4, "desc": "+25% к цене камней, которые через неё проехали"},
+	],
+	"base_speed": 6.0, "speed_per_level": 2.0, "max_speed_level": 10,
+	"speed_base_price": 900.0, "speed_growth": 1.9,
+	"crusher_bonus": 0.25, "max_crushers": 4, "dump_radius": 7.0, "emit_interval": 0.45,
+}
+
+func belt_speed(level: int) -> float:
+	return belt["base_speed"] + level * belt["speed_per_level"]
+
+func belt_speed_price(level: int) -> int:
+	return int(floor(belt["speed_base_price"] * pow(belt["speed_growth"], level)))
+
+func piece_def(kind: String) -> Dictionary:
+	for d in belt["pieces"]:
+		if d["kind"] == kind:
+			return d
+	return {}
 
 var heart := {"base_hp": 700.0, "growth": 1.6, "pulse_every": 9.0, "pulse_radius": 34.0}
 
@@ -264,17 +292,6 @@ var chests := [
 	{"name": "Золотой сундук", "min_tier": 6, "hp": 420, "mult": 0.7, "weight": 15, "body": Color8(255, 200, 60), "trim": Color8(180, 110, 30)},
 	{"name": "Алмазный сундук", "min_tier": 8, "hp": 1600, "mult": 1.8, "weight": 5, "body": Color8(150, 230, 255), "trim": Color8(60, 120, 200)},
 ]
-var belt := {
-	"cell": 4.0, "build_radius": 300.0, "mountain_gap": 12.0,
-	"pieces": [
-		{"kind": "belt", "name": "Лента", "price": 150, "max": 90, "desc": "Везёт камни туда, куда смотрит стрелка"},
-		{"kind": "hopper", "name": "Приёмная воронка", "price": 2500, "max": 3, "desc": "Встань рядом — рюкзак высыпется сюда. Роботы тоже несут сюда"},
-		{"kind": "booster", "name": "Ускоритель", "price": 4000, "max": 12, "desc": "Камни едут вдвое быстрее"},
-		{"kind": "crusher", "name": "Дробилка", "price": 60000, "max": 4, "desc": "+25% к цене камней, которые через неё проехали"},
-	],
-	"base_speed": 6.0, "speed_per_level": 2.0, "max_speed_level": 10, "speed_base_price": 900.0, "speed_growth": 1.9,
-	"crusher_bonus": 0.25, "dump_radius": 7.0,
-}
 var robots := [
 	{"name": "Кроха-бот", "kind": "mini", "tool_tier": 3, "price": 3000, "dig_radius": 2.6, "power": 0.7, "interval": 1.25, "carry": 20, "speed": 9.0, "node_damage": 3, "desc": "Маленький, но упорный. Машет киркой"},
 	{"name": "Бур-бот", "kind": "drill", "tool_tier": 5, "price": 45000, "dig_radius": 3.4, "power": 0.95, "interval": 0.85, "carry": 90, "speed": 11.0, "node_damage": 10, "desc": "Вгрызается буром, искры во все стороны"},
@@ -297,6 +314,7 @@ var achievements := [
 	{"id": "THE_PEBBLE", "name": "ТОТ САМЫЙ", "desc": "Донеси настоящий камешек в Зал славы"},
 	{"id": "STONES_10K", "name": "Десять тысяч камешков", "desc": "Добудь 10 000 камней"},
 	{"id": "MILLIONAIRE", "name": "Миллионер", "desc": "Накопи 1 000 000 монет"},
+	{"id": "FIRST_BELT", "name": "Конвейерщик", "desc": "Довези камни конвейером до переработчика"},
 	{"id": "FIRST_MOUNTAIN", "name": "Гора сдвинулась", "desc": "Разбей Сердце горы и перенеси первую гору"},
 ]
 

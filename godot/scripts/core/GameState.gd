@@ -43,6 +43,9 @@ func default_data() -> Dictionary:
 		"best_combo": 0,
 		"rebirths": 0,
 		"mountains": 0,
+		"belt_speed": 0,
+		"belt_delivered": 0.0,
+		"layout": "",
 		"collection": [],
 		"achievements": [],
 		"play_time": 0.0,
@@ -108,7 +111,7 @@ func load_game() -> void:
 		else:
 			d[k] = parsed[k]
 	# JSON возвращает числа как float — приводим целые поля
-	for k in ["tool_tier", "bag_tier", "magnet_level", "speed_level", "detector_tier", "scanner_tier", "sells", "ores_broken", "fakes_found", "pebbles_found", "best_combo", "rebirths", "mountains"]:
+	for k in ["tool_tier", "bag_tier", "magnet_level", "speed_level", "detector_tier", "scanner_tier", "sells", "ores_broken", "fakes_found", "pebbles_found", "best_combo", "rebirths", "mountains", "belt_speed"]:
 		d[k] = int(d[k])
 	d["tool_tier"] = clampi(d["tool_tier"], 1, Config.tools.size())
 	d["bag_tier"] = clampi(d["bag_tier"], 1, Config.bags.size())
@@ -222,12 +225,17 @@ func buy(kind: String, tier: int) -> String:
 		"detector": key = "detector_tier"
 		"scanner": key = "scanner_tier"
 		"speed": key = "speed_level"
+		"belt_speed": key = "belt_speed"
 	if key == "":
 		return "Неизвестный товар"
 	if kind == "speed":
 		if data["speed_level"] >= Config.speed["max_level"]:
 			return "Максимум"
 		tier = data["speed_level"] + 1
+	elif kind == "belt_speed":
+		if data["belt_speed"] >= Config.belt["max_speed_level"]:
+			return "Максимум"
+		tier = data["belt_speed"] + 1
 	elif tier <= data[key]:
 		return "Уже есть"
 	elif tier != data[key] + 1:
@@ -260,6 +268,8 @@ func price_of(kind: String, tier: int) -> float:
 			return float(Config.scanner[tier - 1]["price"]) if tier >= 1 and tier <= Config.scanner.size() else -1.0
 		"speed":
 			return float(Config.speed_price(data["speed_level"]))
+		"belt_speed":
+			return float(Config.belt_speed_price(data["belt_speed"]))
 	return -1.0
 
 func walk_speed() -> float:

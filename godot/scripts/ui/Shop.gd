@@ -306,6 +306,11 @@ func refresh() -> void:
 				_card("Ботинки · ур. %d" % (sl + 1), "Ходишь быстрее — чаще сдаёшь камни.", ["Скорость %d › %d" % [GameState.walk_speed(), GameState.walk_speed() + Config.speed["per_level"]]], Config.speed_price(sl), "next", "speed", sl + 1, "")
 			else:
 				_card("Ботинки", "Максимальная скорость.", [], 0, "max", "speed", sl, "")
+			var bl: int = d["belt_speed"]
+			if bl < Config.belt["max_speed_level"]:
+				_card("Скорость ленты · ур. %d" % (bl + 1), "Конвейер (клавиша C) везёт камни быстрее.", ["%d › %d м/с" % [int(Config.belt_speed(bl)), int(Config.belt_speed(bl + 1))]], Config.belt_speed_price(bl), "next", "belt_speed", bl + 1, "")
+			else:
+				_card("Скорость ленты", "Лента на максимуме.", [], 0, "max", "belt_speed", bl, "")
 		"device":
 			for i in Config.detector.size():
 				var de: Dictionary = Config.detector[i]

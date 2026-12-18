@@ -26,6 +26,7 @@ var paths := [
 	[Vector2(-56, 168), Vector2(-56, 168), 22.0],
 ]
 var t := 0.0
+var _blk := {}   # Vector2i(клетка 16×16) -> [Vector3(x, z, радиус)] — деревья, фонари, валуны
 
 func build(biome: Dictionary) -> void:
 	_build_environment()
@@ -222,6 +223,24 @@ func no_grass(p: Vector2) -> bool:
 		return true
 	return false
 
+func add_blocker(x: float, z: float, r: float) -> void:
+	var k := Vector2i(floori(x / 16.0), floori(z / 16.0))
+	if not _blk.has(k):
+		_blk[k] = []
+	_blk[k].append(Vector3(x, z, r))
+
+## Мешает ли дерево/фонарь/валун квадрату со стороной 2×half вокруг (x, z)
+func blocked_at(x: float, z: float, half: float) -> bool:
+	var k := Vector2i(floori(x / 16.0), floori(z / 16.0))
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			for b in _blk.get(k + Vector2i(dx, dz), []):
+				var ddx := maxf(absf(b.x - x) - half, 0.0)
+				var ddz := maxf(absf(b.y - z) - half, 0.0)
+				if ddx * ddx + ddz * ddz < b.z * b.z:
+					return true
+	return false
+
 func _excluded(p: Vector2) -> bool:
 	var R: float = Config.mountain["max_radius"] + 14.0
 	if p.length() < R:
@@ -290,6 +309,7 @@ func _build_decor() -> void:
 		var s := rng.randf_range(0.8, 1.45)
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.9, 1.15), s))
 		L[key].append(Transform3D(basis, Vector3(p.x, -0.15, p.y)))
+		add_blocker(p.x, p.y, 1.6 * s)
 		C[key].append(Color.from_hsv(rng.randf_range(0.12, 0.3), rng.randf_range(0.0, 0.12), rng.randf_range(0.82, 1.1)))
 		# подлесок в рощах
 		if sp[2] and rng.randf() < 0.75:
@@ -313,6 +333,7 @@ func _build_decor() -> void:
 			continue
 		var s := rng.randf_range(0.5, 3.2)
 		rock_l.append(Transform3D(Basis(Vector3(rng.randf(), 1, rng.randf()).normalized(), rng.randf() * TAU).scaled(Vector3(s, s * 0.7, s)), Vector3(p.x, s * 0.2, p.y)))
+		add_blocker(p.x, p.y, s * 0.9)
 		var v := rng.randf_range(0.8, 1.08)
 		rock_c.append(Color(v, v, v * rng.randf_range(0.95, 1.05)))
 	for k in kinds:
@@ -878,6 +899,7 @@ func _build_lanterns() -> void:
 		var n := Node3D.new()
 		root.add_child(n)
 		n.position = p
+		add_blocker(p.x, p.z, 0.8)
 		Models.box(n, Vector3(0.5, 0.4, 0.5), Color.WHITE, Vector3(0, 0.2, 0), Vector3.ZERO, Models.mat(Color8(110, 106, 100), 0.9, 0, 0, false, "stone"), 0.06)
 		Models.cyl(n, 0.13, 0.17, 3.6, Color.WHITE, Vector3(0, 2.2, 0), Vector3.ZERO, 8, post_wood)
 		Models.box(n, Vector3(0.9, 0.1, 0.1), Color.WHITE, Vector3(0.35, 3.85, 0), Vector3.ZERO, iron, 0.02)

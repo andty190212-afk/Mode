@@ -16,6 +16,9 @@ var shop: Shop
 var pause_menu: PauseMenu
 var console: DevConsole
 var finale_running := false
+var conveyor: Conveyor
+var belt_acc := 0.0
+var belt_acc_t := 0.0
 var heart_pulse_t := 9.0
 var main_menu: MainMenu
 var icons: IconFactory
@@ -57,7 +60,9 @@ func _setup_input() -> void:
 		"cam_left": [KEY_LEFT], "cam_right": [KEY_RIGHT],
 		"jump": [KEY_SPACE], "pickup": [KEY_F], "shop": [KEY_B], "detector": [KEY_Q], "scan": [KEY_E],
 		"help": [KEY_H], "menu": [KEY_ESCAPE], "console": [KEY_F1, KEY_QUOTELEFT], "fullscreen": [KEY_F11],
-		"view": [KEY_V], "crouch": [KEY_CTRL, KEY_C], "home": [KEY_T],
+		"view": [KEY_V], "crouch": [KEY_CTRL], "home": [KEY_T],
+		"build": [KEY_C], "rotate": [KEY_R], "demolish": [KEY_X],
+		"slot1": [KEY_1], "slot2": [KEY_2], "slot3": [KEY_3], "slot4": [KEY_4],
 	}
 	for action in map.keys():
 		if not InputMap.has_action(action):
@@ -120,6 +125,16 @@ func _build() -> void:
 	scanner.mountain = mountain
 	scanner.player = player
 	scanner.fx = fx
+	conveyor = Conveyor.new()
+	conveyor.name = "Conveyor"
+	conveyor.world = world
+	conveyor.mountain = mountain
+	conveyor.player = player
+	conveyor.loot = loot
+	conveyor.fx = fx
+	add_child(conveyor)
+	conveyor.restore()
+	conveyor.delivered.connect(_on_belt_delivered)
 	_build_target_ring()
 	icons = IconFactory.new()
 	icons.name = "IconFactory"
@@ -273,6 +288,19 @@ func _auto_run() -> void:
 			player.global_position = Vector3(0, maxf(y, 0.0) + 1.0, z)
 			rig.yaw = 0.0
 			rig.pitch = -0.08 if scenario == "heart" else 0.05
+		"belt", "beltbuild":
+			_on_command("beltdemo")
+			GameState.data["bag_count"] = 400.0
+			GameState.data["bag_value"] = 1200.0
+			var hp := conveyor.cell_center(conveyor.hoppers.keys()[0])
+			player.global_position = hp + Vector3(4, 1, -3)
+			await get_tree().create_timer(2.5).timeout
+			player.global_position = Vector3(40, 1, 104)
+			rig.yaw = 1.0
+			rig.pitch = -0.32
+			if scenario == "beltbuild":
+				conveyor.set_build(true)
+				conveyor.select(1)
 		"meadow":
 			player.global_position = Vector3(30, 1, 170)
 			rig.yaw = 0.15
@@ -370,6 +398,31 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if console.is_open():
 		return
+	if conveyor.build_on and not _ui_blocking():
+		if event.is_action_pressed("menu") or event.is_action_pressed("build"):
+			conveyor.set_build(false)
+			Sfx.play("click")
+			get_viewport().set_input_as_handled()
+			return
+		for i in 4:
+			if event.is_action_pressed("slot%d" % (i + 1)):
+				conveyor.select(i)
+				return
+		if event.is_action_pressed("rotate"):
+			conveyor.rotate_action()
+			return
+		if event.is_action_pressed("demolish"):
+			conveyor.toggle_demolish()
+			return
+		if event is InputEventMouseButton and event.pressed:
+			if event.button_index == MOUSE_BUTTON_LEFT:
+				conveyor.press()
+				return
+			if event.button_index == MOUSE_BUTTON_RIGHT:
+				conveyor.remove_at_aim()
+				return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		conveyor.release()
 	if event.is_action_pressed("menu"):
 		if shop.is_open():
 			shop.toggle()
@@ -396,6 +449,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			player.toggle_headlamp()
 	elif event.is_action_pressed("home"):
 		teleport_home()
+	elif event.is_action_pressed("build"):
+		if player.carrying:
+			GameState.notify.emit("Сначала донеси камешек", UiTheme.BAD)
+		else:
+			conveyor.set_build(true)
+			Sfx.play("click")
+			GameState.notify.emit("Стройка: поставь воронку (2) у горы и тяни ленту (1) к переработчику", Color8(200, 220, 255))
 	elif event.is_action_pressed("view"):
 		rig.set_first_person(not rig.first_person)
 		GameState.set_setting("view", "fp" if rig.first_person else "tp")
@@ -406,6 +466,8 @@ func _input(event: InputEvent) -> void:
 	# отпускание ЛКМ ловим всегда (даже над интерфейсом)
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 		lmb_held = false
+		if conveyor:
+			conveyor.release()
 
 func _ui_blocking() -> bool:
 	return shop.is_open() or pause_menu.is_open() or console.is_open() or hud.any_window_open()
@@ -436,9 +498,27 @@ func _process(delta: float) -> void:
 	if _ui_blocking():
 		lmb_held = false
 	var aim := _mouse_ray()
-	_update_target(aim)
-	if lmb_held and not _ui_blocking() and not finale_running:
-		_try_dig(aim)
+	if conveyor.build_on:
+		target_ring.visible = false
+		var sp := get_viewport().get_visible_rect().size * 0.5
+		var from := rig.cam.project_ray_origin(sp)
+		var q := PhysicsRayQueryParameters3D.create(from, from + rig.cam.project_ray_normal(sp) * 140.0, 1)
+		conveyor.update_aim(get_world_3d().direct_space_state.intersect_ray(q) if not _ui_blocking() else {})
+		if lmb_held and not _ui_blocking():
+			conveyor.drag_update()
+	else:
+		_update_target(aim)
+		if lmb_held and not _ui_blocking() and not finale_running:
+			_try_dig(aim)
+	if belt_acc > 0.0:
+		belt_acc_t -= delta
+		if belt_acc_t <= 0.0:
+			belt_acc_t = 1.4
+			var drop := Vector3(0, 10.5, 137)
+			fx.float_text(drop, "+%s" % Config.fmt(belt_acc), Color8(255, 215, 80), 80)
+			if player.global_position.distance_to(drop) < 60.0:
+				Sfx.play("sell", drop, -12.0)
+			belt_acc = 0.0
 	if Time.get_ticks_msec() / 1000.0 - combo_t > Config.combo["window"]:
 		combo = 0
 	# продажа у переработчика
@@ -788,6 +868,16 @@ func _heart_broken() -> void:
 	finale_running = false
 	_save_mountain()
 
+## Камни доехали по конвейеру до переработчика
+func _on_belt_delivered(stones: float, value: float) -> void:
+	var coins := floorf(value * GameState.multiplier())
+	GameState.add_coins(coins)
+	if not finale_running:
+		mountain.delivered += stones
+	GameState.data["belt_delivered"] = float(GameState.data.get("belt_delivered", 0.0)) + stones
+	GameState.unlock("FIRST_BELT")
+	belt_acc += coins
+
 func _switch_mountain(n: int) -> void:
 	n = clampi(n, 1, 99)
 	loot.clear()
@@ -799,6 +889,7 @@ func _switch_mountain(n: int) -> void:
 	world.set_trophy(false)
 	world.set_site_progress(0.0)
 	shield_notified = false
+	conveyor.clear_zone()
 	_save_mountain()
 
 func _hit_node(node: OreNode, dmg: float, tier: int, pos: Vector3, silent: bool) -> void:
@@ -951,6 +1042,9 @@ func _on_bought(kind: String, tier: int) -> void:
 			GameState.notify.emit("Куплен %s" % Config.detector[tier - 1]["name"], Color8(150, 230, 150))
 		"scanner":
 			GameState.notify.emit("Новый сканер: %s" % Config.scanner[tier - 1]["name"], Color8(150, 230, 150))
+		"belt_speed":
+			conveyor.refresh_speed()
+			GameState.notify.emit("Лента теперь %d м/с" % int(Config.belt_speed(tier)), Color8(150, 230, 150))
 		_:
 			GameState.notify.emit("Улучшение куплено!", Color8(150, 230, 150))
 
@@ -994,6 +1088,8 @@ func _load_mountain() -> bool:
 	return true
 
 func save_all() -> void:
+	if conveyor:
+		conveyor.save_layout()
 	GameState.save_game()
 	_save_mountain()
 
@@ -1091,6 +1187,31 @@ func _on_command(text: String) -> void:
 			shield_notified = false
 			player.global_position = Config.mountain["spawn_pos"] + Vector3(0, 1, 0)
 			out = "Новая гора №%d" % mountain.number
+		"beltdemo":
+			# воронка у подножия и лента к переработчику (для проверки)
+			GameState.add_coins(200000)
+			var hz := int(ceil((mountain.R + 14.0) / 4.0))
+			var x0 := 6
+			conveyor.place("hopper", Vector2i(x0, hz), 0)
+			var c := Vector2i(x0, hz + 1)
+			while not conveyor.in_intake(c) and c.y < 60:
+				var kind := "crusher" if c.y == hz + 6 else ("booster" if c.y == hz + 3 else "belt")
+				var err := conveyor.place(kind, c, 0)
+				if err != "":
+					out = "Не встало (%d,%d): %s" % [c.x, c.y, err]
+					break
+				if c.y >= 32:
+					break
+				c.y += 1
+			# поворот к переработчику
+			var cur := c
+			conveyor.rotate_piece(cur, 3)
+			cur.x -= 1
+			while not conveyor.in_intake(cur) and cur.x > -10:
+				conveyor.place("belt", cur, 3)
+				cur.x -= 1
+			if out == "":
+				out = "Линия построена. Воронок: %d, деталей: %d" % [conveyor.hoppers.size(), conveyor.grid.size()]
 		"fps":
 			hud.fps_lbl.visible = not hud.fps_lbl.visible
 			out = "FPS: %s" % ("вкл" if hud.fps_lbl.visible else "выкл")
