@@ -10,6 +10,10 @@ var right_arm: Node3D
 var grip: Node3D         # кисть, к ней крепится инструмент
 var left: Node3D
 var left_grip: Node3D
+var hand_r: Node3D       # кисть с пальцами (перестраивается под рукоять инструмента)
+var hand_l: Node3D
+var skin_mat: Material
+var nail_mat: Material
 var tool_node: Node3D
 var detector_node: Node3D
 var carry_node: Node3D
@@ -28,7 +32,14 @@ var rapid_hold := 0.0
 
 func _ready() -> void:
 	var sleeve := Models.mat(Color8(52, 104, 182), 0.85)
-	var glove := Models.mat(Color8(126, 86, 54), 0.7)
+	var sk := StandardMaterial3D.new()
+	sk.albedo_color = Color8(214, 152, 112)
+	sk.roughness = 0.6
+	sk.rim_enabled = true
+	sk.rim = 0.35
+	sk.rim_tint = 0.6
+	skin_mat = sk
+	nail_mat = Models.mat(Color8(226, 170, 150), 0.3, 0.0, 0.0, false, "")
 	var cuff := Models.mat(Color8(220, 140, 40), 0.8)
 	# правая рука: рукав, манжета, перчатка
 	right = Node3D.new()
@@ -40,7 +51,6 @@ func _ready() -> void:
 	_arm(right_arm, sleeve, cuff, 1.0)
 	grip = Node3D.new()
 	right_arm.add_child(grip)
-	_fist(grip, glove)
 	# левая рука (появляется с искателем или камешком)
 	left = Node3D.new()
 	left.position = Vector3(-0.55, -0.55, -0.78)
@@ -49,7 +59,9 @@ func _ready() -> void:
 	_arm(left, sleeve, cuff, -1.0)
 	left_grip = Node3D.new()
 	left.add_child(left_grip)
-	_fist(left_grip, glove)
+	# левая кисть держит искатель (рукоять ~0.1 × масштаб 0.38)
+	hand_l = _hand(left_grip, 0.1 * 0.38 + 0.044, -1.0)
+	_orient_hand(hand_l, Vector3(0.15, -0.35, -1.0), Vector3(-0.05, -0.1, 1.0), Vector3.ZERO)
 	left.visible = false
 	_no_shadows(self)
 	refresh_tool()
@@ -59,15 +71,71 @@ func _arm(parent: Node3D, sleeve: Material, cuff: Material, side: float) -> void
 	fore.name = "Sleeve"
 	Models.cyl(parent, 0.165, 0.165, 0.12, Color.WHITE, Vector3(0.02 * side, -0.03, 0.16), Vector3(PI / 2 + 0.12, 0.12 * side, 0), 10, cuff)
 
-func _fist(parent: Node3D, glove: Material) -> void:
-	var palm := Models.ball(parent, 0.17, Color.WHITE, Vector3(0, 0, -0.02), 10, glove)
-	palm.scale = Vector3(1.0, 1.05, 1.15)
-	# пальцы обхватывают рукоять
-	for i in 4:
-		var f := Models.ball(parent, 0.065, Color.WHITE, Vector3(-0.1 + i * 0.065, 0.1 - i * 0.012, -0.13), 6, glove)
-		f.scale = Vector3(0.9, 1.0, 1.3)
-	var th := Models.ball(parent, 0.06, Color.WHITE, Vector3(-0.15, 0.06, -0.02), 6, glove)
-	th.scale = Vector3(1.0, 1.0, 1.6)
+## Кисть с пальцами, сжатая вокруг рукояти. Рукоять — ось Y кисти, запястье — в сторону +Z,
+## ладонь справа от рукояти (+X) для правой руки; side = -1 — зеркально для левой.
+## grip_r — радиус обхвата (рукоять + толщина пальца) в единицах руки.
+const HAND_SCALE := 1.5
+
+func _hand(parent: Node3D, grip_r: float, side: float) -> Node3D:
+	var h := Node3D.new()
+	h.name = "Hand"
+	parent.add_child(h)
+	var k := Node3D.new()
+	k.scale = Vector3(side * HAND_SCALE, HAND_SCALE, HAND_SCALE)
+	h.add_child(k)
+	var R := grip_r / HAND_SCALE
+	var tight := R < 0.045  # пустой кулак
+	# ладонь и тыльная сторона
+	Models.box(k, Vector3(0.052, 0.18, 0.15), Color.WHITE, Vector3(R * 0.85 + 0.018, -0.005, 0.04), Vector3(0, 0, 0), skin_mat, 0.024)
+	var thenar := Models.ball(k, 0.034, Color.WHITE, Vector3(R * 0.6 + 0.008, 0.045, 0.07), 8, skin_mat)
+	thenar.scale = Vector3(1.0, 1.15, 1.25)
+	# запястье — уходит в манжету
+	var wrist := Models.cyl(k, 0.04, 0.046, 0.1, Color.WHITE, Vector3(R * 0.85 + 0.012, -0.005, 0.13), Vector3(PI / 2, 0, 0), 10, skin_mat)
+	wrist.scale = Vector3(0.85, 1.0, 1.0)
+	# четыре пальца: указательный сверху, мизинец снизу
+	var ys := [0.07, 0.023, -0.024, -0.068]
+	var fs := [1.0, 1.06, 0.97, 0.8]
+	for f in 4:
+		var sz: float = fs[f]
+		var y: float = ys[f]
+		var lens := [0.082 * sz, 0.054 * sz, 0.042 * sz]
+		var rads := [0.028 * lerpf(1.0, sz, 0.5), 0.025 * lerpf(1.0, sz, 0.5), 0.022 * lerpf(1.0, sz, 0.5)]
+		if tight:
+			lens = [lens[0] * 0.8, lens[1] * 0.85, lens[2] * 0.9]
+		var ang := -0.55
+		var pts := [Vector3(R * cos(ang), y, R * sin(ang))]
+		for j in 3:
+			ang -= 2.0 * asin(minf(lens[j] / (2.0 * R), 0.97))
+			pts.append(Vector3(R * cos(ang), y - j * 0.003, R * sin(ang)))
+		Models.ball(k, rads[0] * 1.08, Color.WHITE, pts[0], 6, skin_mat)  # костяшка
+		for j in 3:
+			Models.beam(k, pts[j], pts[j + 1], rads[j], rads[mini(j + 1, 2)] * (1.0 if j < 2 else 0.95), skin_mat, 6)
+			Models.ball(k, rads[mini(j + 1, 2)] * (1.0 if j < 2 else 0.97), Color.WHITE, pts[j + 1], 6, skin_mat)
+		# ноготь — на внешней стороне последней фаланги
+		var mid: Vector3 = (pts[2] + pts[3]) * 0.5
+		var out := Vector3(mid.x, 0, mid.z).normalized()
+		var nail := Models.ball(k, rads[2] * 0.58, Color.WHITE, mid + out * rads[2] * 0.62, 6, nail_mat)
+		nail.scale = Vector3(1.0, 0.85, 1.0)
+	# большой палец обхватывает рукоять сверху и ложится на указательный
+	var tr := R * 1.08
+	var tp := [Vector3(R * 0.7 + 0.02, 0.05, 0.085)]
+	for a in [1.05, 1.95, 2.75]:
+		tp.append(Vector3(tr * cos(a), 0.09 + a * 0.008, tr * sin(a)))
+	var trad := [0.034, 0.03, 0.026]
+	for j in 3:
+		Models.beam(k, tp[j], tp[j + 1], trad[j], trad[mini(j + 1, 2)], skin_mat, 6)
+		Models.ball(k, trad[mini(j + 1, 2)], Color.WHITE, tp[j + 1], 6, skin_mat)
+	var tmid: Vector3 = (tp[2] + tp[3]) * 0.5
+	Models.ball(k, 0.015, Color.WHITE, tmid + Vector3(0, 0.02, 0), 6, nail_mat)
+	_no_shadows(h)
+	return h
+
+## Повернуть кисть: axis — вдоль рукояти (к рабочей части), wrist — куда уходит предплечье
+static func _orient_hand(h: Node3D, axis: Vector3, wrist: Vector3, pos: Vector3) -> void:
+	var y := axis.normalized()
+	var z := (wrist - y * wrist.dot(y)).normalized()
+	var x := y.cross(z).normalized()
+	h.transform = Transform3D(Basis(x, y, z), pos)
 
 func _no_shadows(n: Node) -> void:
 	for c in n.find_children("*", "GeometryInstance3D", true, false):
@@ -113,6 +181,28 @@ func refresh_tool() -> void:
 	if style in ["beam", "gravity", "blackhole", "rapid"]:
 		tool_node.position = Vector3(-0.02, 0.12, 0.0)
 	_no_shadows(tool_node)
+	# кисть сжимается вокруг рукояти этого инструмента
+	if hand_r:
+		hand_r.queue_free()
+	var wrist := Vector3(0.05, -0.08, 1.0)
+	if tier == 1:
+		hand_r = _hand(grip, 0.04, 1.0)
+		_orient_hand(hand_r, Vector3(-0.1, 1.0, -0.45), wrist, Vector3(0, 0.0, -0.02))
+	else:
+		var hr := 0.1
+		var axis := b.y * -1.0
+		match style:
+			"slam":
+				hr = 0.11
+				axis = b.x
+			"throw":
+				hr = 0.17
+			"rapid", "beam", "gravity", "blackhole":
+				hr = 0.14
+		if tier == 4:
+			hr = 0.125
+		hand_r = _hand(grip, hr * s + 0.044, 1.0)
+		_orient_hand(hand_r, axis, wrist, tool_node.position)
 	equip_t = 0.0
 
 func set_detector(on: bool) -> void:
