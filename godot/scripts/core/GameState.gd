@@ -42,6 +42,7 @@ func default_data() -> Dictionary:
 		"best_pebble_time": 0.0,
 		"best_combo": 0,
 		"rebirths": 0,
+		"mountains": 0,
 		"collection": [],
 		"achievements": [],
 		"play_time": 0.0,
@@ -107,7 +108,7 @@ func load_game() -> void:
 		else:
 			d[k] = parsed[k]
 	# JSON возвращает числа как float — приводим целые поля
-	for k in ["tool_tier", "bag_tier", "magnet_level", "speed_level", "detector_tier", "scanner_tier", "sells", "ores_broken", "fakes_found", "pebbles_found", "best_combo", "rebirths"]:
+	for k in ["tool_tier", "bag_tier", "magnet_level", "speed_level", "detector_tier", "scanner_tier", "sells", "ores_broken", "fakes_found", "pebbles_found", "best_combo", "rebirths", "mountains"]:
 		d[k] = int(d[k])
 	d["tool_tier"] = clampi(d["tool_tier"], 1, Config.tools.size())
 	d["bag_tier"] = clampi(d["bag_tier"], 1, Config.bags.size())

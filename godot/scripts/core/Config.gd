@@ -3,7 +3,7 @@ extends Node
 ## Перенесено из Roblox-версии (src/ReplicatedStorage/GameConfig.lua). Единицы длины — «studs» (как в Roblox),
 ## персонаж ~5 единиц ростом.
 
-const VERSION := "0.3.0"
+const VERSION := "0.3.1"
 
 # ----------------------------------------------------------------------
 # ИНСТРУМЕНТЫ
@@ -89,7 +89,7 @@ var mountain := {
 	"completion_reward": 25000.0, "completion_growth": 2.5,
 }
 
-var heart := {"base_hp": 1200.0, "growth": 1.6, "pulse_every": 9.0, "pulse_radius": 34.0}
+var heart := {"base_hp": 700.0, "growth": 1.6, "pulse_every": 9.0, "pulse_radius": 34.0}
 
 # Материалы рельефа. id — номер в вокселях. hardness делит силу удара, value — ценность камня.
 const MAT_AIR := 0
@@ -297,6 +297,7 @@ var achievements := [
 	{"id": "THE_PEBBLE", "name": "ТОТ САМЫЙ", "desc": "Донеси настоящий камешек в Зал славы"},
 	{"id": "STONES_10K", "name": "Десять тысяч камешков", "desc": "Добудь 10 000 камней"},
 	{"id": "MILLIONAIRE", "name": "Миллионер", "desc": "Накопи 1 000 000 монет"},
+	{"id": "FIRST_MOUNTAIN", "name": "Гора сдвинулась", "desc": "Разбей Сердце горы и перенеси первую гору"},
 ]
 
 # Как копает каждый инструмент (только ПК-версия):

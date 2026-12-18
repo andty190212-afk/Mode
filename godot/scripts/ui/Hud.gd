@@ -570,9 +570,24 @@ func update_hud(delta: float, info: Dictionary) -> void:
 	mountain_lbl.text = "ГОРА №%d · %s" % [info.get("number", 1), str(info.get("biome", "")).to_upper()]
 	var goal: float = info.get("goal", 0.3)
 	var mvp: float = info.get("move", 0.0)
-	move_bar.value = mvp
-	move_pct.text = "%d%%" % int(mvp * 100.0)
-	move_lbl.text = "Перенеси %d%% горы на стройку, чтобы снять щит Сердца" % int(goal * 100.0)
+	var msb: StyleBoxFlat = move_bar.get_theme_stylebox("fill")
+	if info.get("finale", false):
+		move_bar.value = 0.0
+		move_pct.text = ""
+		move_lbl.text = "Сердце разбито! Гора переезжает…"
+	elif info.get("heart_open", false):
+		var hf: float = info.get("heart_frac", 1.0)
+		move_bar.value = hf
+		msb.bg_color = Color8(240, 80, 110)
+		move_pct.text = "Сердце %d%%" % int(ceil(hf * 100.0))
+		move_pct.add_theme_color_override("font_color", Color8(255, 120, 150))
+		move_lbl.text = "Щит снят! Иди по светящемуся туннелю (метка «Сердце» на компасе) и разбей Сердце горы — получишь награду и новую гору"
+	else:
+		move_bar.value = mvp
+		msb.bg_color = Color8(110, 205, 110)
+		move_pct.text = "%d%%" % int(mvp * 100.0)
+		move_pct.add_theme_color_override("font_color", Color8(140, 225, 130))
+		move_lbl.text = "Перенеси %d%% горы на стройку, чтобы снять щит Сердца" % int(goal * 100.0)
 	var ps: String = info.get("pebble", "none")
 	match ps:
 		"hidden": pebble_lbl.text = "ТОТ САМЫЙ камешек спрятан в горе — включи искатель [Q]"

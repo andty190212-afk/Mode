@@ -27,6 +27,9 @@ var n4 := FastNoiseLite.new()
 var peak2 := Vector2.ZERO
 var weak_timer := 0.0
 var pebbles: Node   # Pebbles (ставится из Main)
+var heart: Heart
+var heart_open := false
+var heart_root: Node3D
 
 func _ready() -> void:
 	terrain = VoxelTerrain.new()
@@ -41,6 +44,9 @@ func _ready() -> void:
 	weak_root = Node3D.new()
 	weak_root.name = "WeakPoints"
 	add_child(weak_root)
+	heart_root = Node3D.new()
+	heart_root.name = "HeartRoot"
+	add_child(heart_root)
 	for n in [n1, n2, n3, n4]:
 		n.noise_type = FastNoiseLite.TYPE_PERLIN
 		n.frequency = 1.0
@@ -114,6 +120,9 @@ func generate(n: int, seed_: int) -> void:
 	for c in nodes_root.get_children(): c.queue_free()
 	for c in props_root.get_children(): c.queue_free()
 	for c in weak_root.get_children(): c.queue_free()
+	for c in heart_root.get_children(): c.queue_free()
+	heart = null
+	heart_open = false
 
 	# палитра биома
 	var pal: Array[Color] = []
@@ -138,10 +147,17 @@ func generate(n: int, seed_: int) -> void:
 
 	total_voxels = terrain.fill(height_at, _mat_with_tunnels)
 	_carve_tunnels()
+	# камера Сердца в ядре
+	_carve_capsule(core, core, 8.5, false)
 	total_voxels = terrain.volume()
 	terrain.build_all()
 	for seg in tunnels:
 		_tunnel_props(seg[0], seg[1])
+	heart = Heart.new()
+	heart.name = "Heart"
+	heart_root.add_child(heart)
+	heart.position = core
+	heart.setup(biome.get("heart", Color8(255, 80, 110)), heart_max_hp(n))
 
 	# рудные жилы
 	var count: int = Config.mountain["node_base"] + (n - 1) * Config.mountain["node_per_mountain"]
@@ -192,6 +208,72 @@ func _carve_tunnels() -> void:
 					if dd < 5.6:
 						var id := t.idx(i, j, k)
 						t.dens[id] = minf(t.dens[id], clampf((dd - 4.6) / t.VS + 0.5, 0.0, 1.0))
+
+func _carve_capsule(a: Vector3, b: Vector3, r: float, mark: bool) -> void:
+	var t := terrain
+	var lo := (Vector3(minf(a.x, b.x), minf(a.y, b.y), minf(a.z, b.z)) - Vector3.ONE * (r + 2.0) - t.origin) / t.VS
+	var hi := (Vector3(maxf(a.x, b.x), maxf(a.y, b.y), maxf(a.z, b.z)) + Vector3.ONE * (r + 2.0) - t.origin) / t.VS
+	var ab := b - a
+	var L2 := ab.dot(ab)
+	for k in range(maxi(int(lo.z), 1), mini(int(hi.z) + 1, t.nz - 1)):
+		for j in range(maxi(int(lo.y), 1), mini(int(hi.y) + 1, t.ny - 1)):
+			for i in range(maxi(int(lo.x), 1), mini(int(hi.x) + 1, t.nx - 1)):
+				var p := t.sample_pos(i, j, k)
+				if p.y < 0.0:
+					continue
+				var tt := clampf((p - a).dot(ab) / L2, 0.0, 1.0) if L2 > 1e-6 else 0.0
+				var dd := p.distance_to(a + ab * tt)
+				if dd < r + 1.0:
+					var id := t.idx(i, j, k)
+					var nv := minf(t.dens[id], clampf((dd - r) / t.VS + 0.5, 0.0, 1.0))
+					if nv < t.dens[id]:
+						t.dens[id] = nv
+						if mark:
+							t._mark_dirty(i, j, k)
+
+# ----------------------------------------------------------------------
+# Сердце горы
+# ----------------------------------------------------------------------
+func heart_max_hp(n: int) -> float:
+	return floorf(float(Config.heart["base_hp"]) * pow(float(Config.heart["growth"]), n - 1))
+
+func heart_entrance() -> Vector3:
+	return center + Vector3(0, 0, R + 6.0)
+
+## Щит снят: прорубаем светящийся туннель от подножия (со стороны переработчика) к ядру
+func open_heart() -> void:
+	if heart_open or heart == null:
+		return
+	heart_open = true
+	heart.set_shield(false)
+	var a := center + Vector3(0, 2.6, R + 4.0)
+	var b := core + Vector3(0, -1.5, 5.0)
+	_carve_capsule(a, b, 4.8, true)
+	_carve_capsule(core, core, 8.5, true)
+	var col: Color = heart.color
+	var dir := (b - a).normalized()
+	var length := a.distance_to(b)
+	var d := 6.0
+	var k := 0
+	while d < length:
+		var p := a + dir * d
+		var side := -1.0 if k % 2 == 0 else 1.0
+		var holder := Node3D.new()
+		heart_root.add_child(holder)
+		holder.position = p + Vector3(side * 3.6, -1.2, 0)
+		holder.rotation = Vector3(0, 0, side * 0.5)
+		Models.crystal(holder, 0.45, 2.2, col, true)
+		if k % 2 == 0:
+			var l := OmniLight3D.new()
+			l.light_color = col
+			l.omni_range = 15.0
+			l.light_energy = 1.5
+			l.position = Vector3(0, 2.0, 0)
+			holder.add_child(l)
+		k += 1
+		d += 9.0
+	var sign := Models.label(heart_root, "К СЕРДЦУ ГОРЫ ↓", center + Vector3(0, 14.0, R + 8.0), 200, col.lightened(0.4), 28)
+	sign.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 
 func _tunnel_props(a: Vector3, b: Vector3) -> void:
 	var dir := (b - a).normalized()
@@ -374,6 +456,7 @@ func spawn_weak_point() -> Node3D:
 func export_state() -> Dictionary:
 	return {
 		"number": number, "seed": seed_value, "delivered": delivered, "mined": mined_voxels,
+		"heart_hp": heart.hp if heart else 0.0,
 		"broken": broken_nodes.keys(), "terrain": terrain.export_state(),
 	}
 
@@ -386,3 +469,7 @@ func import_state(st: Dictionary) -> void:
 		terrain.clear_chunks()
 		terrain.build_all()
 	remove_broken(st.get("broken", []))
+	if move_progress() >= 1.0:
+		open_heart()
+	if heart and st.has("heart_hp"):
+		heart.hp = clampf(float(st["heart_hp"]), 1.0, heart.max_hp)

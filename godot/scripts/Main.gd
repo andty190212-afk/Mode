@@ -15,6 +15,8 @@ var hud: Hud
 var shop: Shop
 var pause_menu: PauseMenu
 var console: DevConsole
+var finale_running := false
+var heart_pulse_t := 9.0
 var main_menu: MainMenu
 var icons: IconFactory
 var viewmodel: Viewmodel
@@ -260,6 +262,17 @@ func _auto_run() -> void:
 			print("SHOT ", shot)
 			get_tree().quit()
 			return
+		"heart", "heartgate":
+			_on_command("move 1")
+			await get_tree().process_frame
+			await get_tree().process_frame
+			mountain.terrain.rebuild_dirty()
+			var z := mountain.R * 0.42 if scenario == "heart" else mountain.R + 34.0
+			var tt := clampf((mountain.R + 4.0 - z) / (mountain.R - 1.0), 0.0, 1.0)
+			var y := lerpf(2.6, mountain.core.y - 1.5, tt) - 4.0 if scenario == "heart" else 0.0
+			player.global_position = Vector3(0, maxf(y, 0.0) + 1.0, z)
+			rig.yaw = 0.0
+			rig.pitch = -0.08 if scenario == "heart" else 0.05
 		"meadow":
 			player.global_position = Vector3(30, 1, 170)
 			rig.yaw = 0.15
@@ -424,7 +437,7 @@ func _process(delta: float) -> void:
 		lmb_held = false
 	var aim := _mouse_ray()
 	_update_target(aim)
-	if lmb_held and not _ui_blocking():
+	if lmb_held and not _ui_blocking() and not finale_running:
 		_try_dig(aim)
 	if Time.get_ticks_msec() / 1000.0 - combo_t > Config.combo["window"]:
 		combo = 0
@@ -439,10 +452,16 @@ func _process(delta: float) -> void:
 		save_t = 0.0
 		_save_mountain()
 	world.set_site_progress(mountain.move_progress())
-	if mountain.move_progress() >= 1.0 and not shield_notified:
+	if mountain.move_progress() >= 1.0 and not mountain.heart_open and not finale_running:
+		mountain.open_heart()
 		shield_notified = true
 		Sfx.play("fanfare")
-		GameState.notify.emit("Гора перенесена на нужный процент! Сердце горы и переезд появятся в следующем обновлении игры.", Color8(255, 150, 170))
+		fx.shake(0.4)
+		GameState.notify.emit("ЩИТ СЕРДЦА ПАЛ! У подножия открылся светящийся туннель — иди к Сердцу и разбей его!", Color8(255, 150, 170))
+	heart_pulse_t -= delta
+	if heart_pulse_t <= 0.0:
+		heart_pulse_t = float(Config.heart["pulse_every"])
+		_heart_pulse()
 	if laser_t > 0.0:
 		laser_t -= delta
 		if laser_t <= 0.0 and laser:
@@ -461,10 +480,13 @@ func _process(delta: float) -> void:
 		{"pos": Config.pebble["hall_pos"], "label": "Зал славы", "color": Color8(255, 230, 150) if player.carrying else Color8(200, 190, 255)},
 		{"pos": mountain.center, "label": "Гора", "color": Color8(150, 220, 140)},
 	]
+	if mountain.heart_open and mountain.heart and not finale_running:
+		markers.append({"pos": mountain.heart_entrance(), "label": "Сердце", "color": mountain.heart.color.lightened(0.3)})
 	if pebbles.arrow_target != null:
 		markers.append({"pos": pebbles.arrow_target, "label": "Сигнал", "color": Color8(255, 90, 90) if pebbles.signal_real else Color8(120, 200, 255)})
 	hud.update_hud(delta, {
 		"number": mountain.number, "biome": mountain.biome["name"], "move": mountain.move_progress(),
+		"heart_open": mountain.heart_open, "heart_frac": mountain.heart.frac() if mountain.heart else 1.0, "finale": finale_running,
 		"goal": Config.move_goal_for(mountain.number), "pebble": pebbles.state, "combo": combo, "prompt": prompt,
 		"detector_on": pebbles.detector_on, "signal": pebbles.signal_strength, "signal_real": pebbles.signal_real,
 		"detector_name": pebbles.detector_def()["name"], "detector_hint": pebbles.detector_hint(), "scan_cd": scanner.cooldown_left,
@@ -491,6 +513,8 @@ func _aim_kind(hit: Dictionary) -> String:
 	var col: Object = hit["collider"]
 	if col is OreNode:
 		return "node"
+	if col is Heart:
+		return "heart"
 	if col is StaticBody3D and col.has_meta("weak"):
 		return "weak"
 	if col is StaticBody3D and col.get_parent() is VoxelTerrain and mountain.in_dig_zone(hit["position"]):
@@ -513,11 +537,13 @@ func _update_target(hit: Dictionary) -> void:
 		col = Color(1, 0.6, 0.2)
 	elif kind == "weak":
 		col = Color(1, 0.85, 0.3)
+	elif kind == "heart":
+		col = Color(1, 0.4, 0.55)
 	target_mat.albedo_color = Color(col, 0.75)
 	target_mat.emission = col
 	target_ring.visible = true
 	target_ring.global_position = pos + n * 0.15
-	var r: float = minf(float(Config.dig_profile(GameState.data["tool_tier"])["w"]), 6.0) * 0.8 if kind != "node" else 1.2
+	var r: float = minf(float(Config.dig_profile(GameState.data["tool_tier"])["w"]), 6.0) * 0.8 if not kind in ["node", "heart"] else 1.2
 	target_ring.scale = Vector3.ONE * maxf(r, 1.0)
 	var up := n
 	var side := Vector3.RIGHT if absf(up.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
@@ -581,7 +607,13 @@ func _apply_hit(kind: String, target: Object, pos: Vector3, normal: Vector3, mul
 		if is_instance_valid(target) and not (target as Node).is_queued_for_deletion():
 			_hit_node(target as OreNode, float(tool["node_damage"]) * mult, tier, pos, false)
 		return
+	if kind == "heart":
+		_hit_heart(float(tool["node_damage"]) * mult, pos)
+		return
 	var dp := Config.dig_profile(tier)
+	# взрывы и мощные инструменты рядом с Сердцем тоже его ранят
+	if mountain.heart_open and mountain.heart and pos.distance_to(mountain.heart.global_position) < float(dp["w"]) + 5.0:
+		_hit_heart(float(tool["node_damage"]) * mult, pos)
 	var radius: float = dp["w"]
 	var depth: float = dp["d"]
 	var power: float = tool["power"] * mult
@@ -669,6 +701,105 @@ func _too_hard(pos: Vector3, normal: Vector3, mat: int, tool: Dictionary) -> voi
 			break
 	var who: String = "Руками" if GameState.data["tool_tier"] <= 1 else String(tool["name"])
 	GameState.notify.emit("%s %s не взять. Нужен инструмент покрепче: %s" % [who, ru, need], Color8(255, 170, 140))
+
+func _hit_heart(dmg: float, pos: Vector3) -> void:
+	var h := mountain.heart
+	if h == null or finale_running:
+		return
+	match h.hit(dmg):
+		"shield":
+			Sfx.play("clang", pos, -2.0, 0.7)
+			fx.sparks(pos, h.color.lightened(0.5), 16)
+			var now := Time.get_ticks_msec() / 1000.0
+			if now - clang_t > 1.5:
+				clang_t = now
+				GameState.notify.emit("Сердце под щитом! Перенеси ещё %d%% горы" % int((1.0 - mountain.move_progress()) * 100.0), Color8(255, 150, 170))
+		"hit":
+			Sfx.play("hit", pos, 0.0, randf_range(0.6, 0.75))
+			fx.sparks(pos, h.color.lightened(0.4), 12)
+			fx.float_text(pos + Vector3(0, 2, 0), "-%d" % int(dmg), h.color.lightened(0.5), 64)
+		"broken":
+			_heart_broken()
+
+func _heart_pulse() -> void:
+	var h := mountain.heart
+	if h == null or not mountain.heart_open or finale_running:
+		return
+	var hp := h.global_position
+	var r: float = Config.heart["pulse_radius"]
+	fx.ring(hp, r * 0.7, h.color, 0.9)
+	fx.flash(hp, h.color, 6.0, 40.0, 0.5)
+	Sfx.play("boom", hp, -14.0, 0.6)
+	var d := player.global_position - hp
+	if d.length() < r * 0.6:
+		var push := Vector3(d.x, 0, d.z).normalized() * 18.0
+		player.velocity += push + Vector3(0, 14, 0)
+		fx.shake(0.35)
+
+## Сердце разбито: награда, гора проваливается, растёт следующая в новом биоме
+func _heart_broken() -> void:
+	if finale_running:
+		return
+	finale_running = true
+	var n := mountain.number
+	var hpos := mountain.heart.global_position
+	var col: Color = mountain.heart.color
+	var reward := floorf(Config.completion_reward_for(n) * GameState.multiplier())
+	GameState.add_coins(reward)
+	GameState.data["mountains"] = int(GameState.data.get("mountains", 0)) + 1
+	GameState.unlock("FIRST_MOUNTAIN")
+	mountain.heart.visible = false
+	fx.gem_burst(hpos, col)
+	fx.sparks(hpos, col.lightened(0.4), 60)
+	fx.flash(hpos, col, 14.0, 90.0, 1.4)
+	fx.ring(hpos, 30.0, col, 1.2)
+	fx.shake(0.9)
+	Sfx.play("boom", hpos, 2.0, 0.7)
+	Sfx.play("fanfare")
+	GameState.notify.emit("СЕРДЦЕ РАЗБИТО! Гора №%d переехала! +%s монет" % [n, Config.fmt(reward)], Color8(255, 130, 170))
+	fx.float_text(player.global_position + Vector3(0, 7, 0), "+%s" % Config.fmt(reward), Color8(255, 215, 80), 120)
+	GameState.save_game()
+	await get_tree().create_timer(2.5).timeout
+	# игрока — домой, гора проваливается
+	if player.carrying:
+		pebbles.clear()
+	player.global_position = Config.mountain["spawn_pos"] + Vector3(0, 1, 0)
+	player.velocity = Vector3.ZERO
+	loot.clear()
+	var tw := create_tween()
+	tw.tween_property(mountain, "position:y", -mountain.H * 1.3, 4.0).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	for i in 8:
+		get_tree().create_timer(i * 0.45).timeout.connect(func():
+			var a := randf() * TAU
+			fx.dust(mountain.center + Vector3(cos(a), 0, sin(a)) * mountain.R * 0.9 + Vector3(0, 2, 0), Color8(150, 135, 115), 14.0)
+			fx.shake(0.25))
+	Sfx.play("boom", mountain.center, -2.0, 0.45)
+	await tw.finished
+	_switch_mountain(n + 1)
+	mountain.position.y = -mountain.H * 1.3
+	var nb: String = mountain.biome["name"]
+	GameState.notify.emit("Растёт гора №%d: %s!" % [n + 1, nb], Color8(150, 255, 170))
+	var tw2 := create_tween()
+	tw2.tween_property(mountain, "position:y", 0.0, 4.5).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	for i in 6:
+		get_tree().create_timer(i * 0.6).timeout.connect(func(): fx.shake(0.2))
+	await tw2.finished
+	mountain.position.y = 0.0
+	finale_running = false
+	_save_mountain()
+
+func _switch_mountain(n: int) -> void:
+	n = clampi(n, 1, 99)
+	loot.clear()
+	mountain.position.y = 0.0
+	mountain.generate(n, randi() % 100000 + 1)
+	pebbles.setup()
+	world.apply_biome(mountain.biome)
+	world.set_mountain(mountain)
+	world.set_trophy(false)
+	world.set_site_progress(0.0)
+	shield_notified = false
+	_save_mountain()
 
 func _hit_node(node: OreNode, dmg: float, tier: int, pos: Vector3, silent: bool) -> void:
 	var r := node.damage(dmg, tier, silent)
@@ -947,18 +1078,10 @@ func _on_command(text: String) -> void:
 			if cmd == "next": n += 1
 			elif cmd == "prev": n -= 1
 			else: n = int(arg) if arg != "" else n
-			n = clampi(n, 1, 99)
-			loot.clear()
-			mountain.generate(n, randi() % 100000 + 1)
-			pebbles.setup()
-			world.apply_biome(mountain.biome)
-			world.set_mountain(mountain)
-			world.set_trophy(false)
-			shield_notified = false
+			_switch_mountain(n)
 			player.global_position = Config.mountain["spawn_pos"] + Vector3(0, 1, 0)
 			player.velocity = Vector3.ZERO
-			_save_mountain()
-			out = "Гора №%d · %s" % [n, mountain.biome["name"]]
+			out = "Гора №%d · %s" % [mountain.number, mountain.biome["name"]]
 		"newmountain":
 			loot.clear()
 			mountain.generate(mountain.number, randi() % 100000 + 1)
