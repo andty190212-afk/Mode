@@ -64,9 +64,12 @@ func _ready() -> void:
 		view_changed.emit(i == 0))
 	_check("Инвертировать мышь по вертикали", "invert_y", func(_on): pass)
 	_section("Графика")
-	_option("Качество", ["Низкое", "Среднее", "Высокое"], int(GameState.setting("quality")), func(i):
+	_option("Качество", ["Низкое", "Среднее", "Высокое", "Ультра"], int(GameState.setting("quality")), func(i):
 		GameState.set_setting("quality", i)
 		quality_changed.emit(i))
+	var dc = GameState.setting("day_cycle")
+	_option("Время суток", ["Смена дня и ночи", "Всегда день"], int(dc) if dc != null else 0, func(i):
+		GameState.set_setting("day_cycle", i))
 	_check("Полный экран (F11)", "fullscreen", func(_on): apply_fullscreen())
 	var back := UiTheme.button("Готово", 52, 20)
 	UiTheme.primary(back)

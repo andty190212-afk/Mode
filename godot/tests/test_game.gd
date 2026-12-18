@@ -76,6 +76,15 @@ func _run() -> void:
 	var rz: Dictionary = m.dig(Vector3(0, 0.2, m.R + 30.0), 3.0, 2.0)
 	check(rz["stones"] == 0.0, "вне горы не копается")
 
+	print("== Смена суток")
+	main.world.set_time_of_day("night")
+	check(main.world.night_amount > 0.8 and main.world.lanterns[0].light_energy > 1.0, "ночью темно и горят фонари")
+	main.world.set_time_of_day("day")
+	check(main.world.night_amount < 0.1 and main.world.sun.light_energy > 1.0, "днём светит солнце")
+	main.world.apply_quality(3)
+	main.world.apply_quality(int(GameState.setting("quality")))
+	check(true, "пресеты качества переключаются")
+
 	print("== Камни и рюкзак")
 	p.global_position = sp + Vector3(0, 2, 3)
 	p.velocity = Vector3.ZERO

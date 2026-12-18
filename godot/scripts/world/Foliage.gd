@@ -8,12 +8,14 @@ static var _mats := {}
 
 const AUTUMN := [Color8(232, 122, 38), Color8(240, 172, 46), Color8(206, 72, 36), Color8(178, 104, 44), Color8(222, 196, 70), Color8(160, 150, 52), Color8(246, 140, 60)]
 const SUMMER := [Color8(96, 148, 52), Color8(120, 166, 60), Color8(74, 126, 46), Color8(140, 176, 70), Color8(108, 140, 48)]
+const SUMMER_DARK := [Color8(58, 104, 40), Color8(76, 122, 44), Color8(48, 90, 36), Color8(92, 132, 50), Color8(66, 112, 34)]
+const FLOOR := [Color8(92, 112, 48), Color8(120, 104, 62), Color8(104, 84, 54), Color8(80, 96, 44), Color8(132, 118, 70)]
 
 # ---------------------------------------------------------------- текстуры
 static func texture(kind: String) -> Texture2D:
 	if _tex.has(kind):
 		return _tex[kind]
-	var path := "user://cache/foliage_%s_v2.png" % kind
+	var path := "user://cache/foliage_%s_v4.png" % kind
 	var img: Image = null
 	if FileAccess.file_exists(path):
 		img = Image.load_from_file(path)
@@ -59,8 +61,8 @@ static func _draw(kind: String) -> Image:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(kind)
 	match kind:
-		"autumn", "summer":
-			return _leaf_atlas(AUTUMN if kind == "autumn" else SUMMER, rng)
+		"autumn", "summer", "summer_dark":
+			return _leaf_atlas({"autumn": AUTUMN, "summer": SUMMER, "summer_dark": SUMMER_DARK}[kind], rng)
 		"needles":
 			return _needle_atlas(rng, false)
 		"fern":
@@ -121,7 +123,7 @@ static func _needle_atlas(rng: RandomNumberGenerator, fern: bool) -> Image:
 			var yy := 128.0 + sin(x * 0.02 + cell) * 4.0
 			for w in 3:
 				img.set_pixel(ox + x, oy + int(yy) - 1 + w, stem)
-		var step := 3 if not fern else 9
+		var step := 2 if not fern else 9
 		for x in range(14, 244, step):
 			var tt := float(x - 8) / 240.0
 			var len := (1.0 - tt * 0.55) * (60.0 if not fern else 70.0) * rng.randf_range(0.8, 1.05)
@@ -141,7 +143,7 @@ static func _needle_atlas(rng: RandomNumberGenerator, fern: bool) -> Image:
 					if px < ox or px >= ox + 256 or py < oy or py >= oy + 256:
 						break
 					var c := base.lerp(tip, f * 0.8 + rng.randf() * 0.15)
-					var wdt := 1 if not fern else int(lerpf(4.0, 1.0, f))
+					var wdt := 2 if not fern else int(lerpf(4.0, 1.0, f))
 					for k in wdt:
 						var qy := py + k
 						if qy < oy + 256:
@@ -152,9 +154,9 @@ static func _needle_atlas(rng: RandomNumberGenerator, fern: bool) -> Image:
 static func _litter(rng: RandomNumberGenerator) -> Image:
 	var S := 512
 	var img := Image.create(S, S, false, Image.FORMAT_RGBA8)
-	img.fill(Color8(96, 72, 48))
+	img.fill(Color8(84, 70, 46))
 	var stamps := []
-	var pal := AUTUMN + [Color8(140, 96, 56), Color8(120, 80, 50), Color8(170, 130, 70)]
+	var pal := FLOOR
 	for i in 40:
 		var col: Color = pal[rng.randi() % pal.size()]
 		col = col.darkened(rng.randf_range(0.0, 0.35))
@@ -180,6 +182,7 @@ static func leaf_material(kind: String, wind := 0.12) -> ShaderMaterial:
 	m.set_shader_parameter("wind_strength", wind)
 	if kind == "needles":
 		m.set_shader_parameter("translucency", Vector3(0.18, 0.26, 0.12))
+		m.set_shader_parameter("alpha_cut", 0.2)
 	_mats[key] = m
 	return m
 
@@ -263,7 +266,7 @@ static func _rand_dir(rng: RandomNumberGenerator) -> Vector3:
 	return Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized()
 
 ## Лиственное дерево: изогнутый ствол, ветки, пучки листвы на концах веток
-static func deciduous_mesh(seed: int, leaf_kind := "autumn") -> ArrayMesh:
+static func deciduous_mesh(seed: int, leaf_kind := "summer") -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
 	var bark := SurfaceTool.new()
@@ -346,7 +349,7 @@ static func conifer_mesh(seed: int) -> ArrayMesh:
 	return mesh
 
 ## Куст: несколько пучков листвы у земли
-static func bush_mesh(seed: int, leaf_kind := "autumn") -> ArrayMesh:
+static func bush_mesh(seed: int, leaf_kind := "summer") -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
 	var st := SurfaceTool.new()

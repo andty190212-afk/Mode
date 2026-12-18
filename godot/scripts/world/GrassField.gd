@@ -30,7 +30,7 @@ func set_colors(base: Color, tip: Color) -> void:
 	material.set_shader_parameter("tip_color", Vector3(tip.r, tip.g, tip.b))
 
 func set_quality(q: int) -> void:
-	var d: float = [0.0, 0.7, 1.15][clampi(q, 0, 2)]
+	var d: float = [0.35, 0.7, 1.15, 1.45][clampi(q, 0, 3)]
 	enabled = d > 0.0
 	if absf(d - density) > 0.01:
 		density = d

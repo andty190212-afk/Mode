@@ -39,6 +39,11 @@ func build(biome: Dictionary) -> void:
 	_build_hall()
 	_build_site()
 	_build_shop_stall()
+	_build_lanterns()
+	_build_ambient_particles()
+	_build_post()
+	day_t = float(GameState.data.get("day_t", 0.32))
+	_update_daylight()
 
 # ----------------------------------------------------------------------
 func _build_environment() -> void:
@@ -103,6 +108,7 @@ func _v3(c: Color) -> Vector3:
 	return Vector3(c.r, c.g, c.b)
 
 func apply_biome(biome: Dictionary) -> void:
+	_biome_cols = {"sky_top": biome["sky_top"], "sky_horizon": biome["sky_horizon"], "fog": biome["fog"], "sun": biome["sun"], "ground": biome["ground"]}
 	sky_mat.set_shader_parameter("top_color", _v3(biome["sky_top"]))
 	sky_mat.set_shader_parameter("horizon_color", _v3(biome["sky_horizon"]))
 	sky_mat.set_shader_parameter("ground_color", _v3(Color(biome["ground"]).darkened(0.45)))
@@ -116,6 +122,7 @@ func apply_biome(biome: Dictionary) -> void:
 		ground_mat.set_shader_parameter("mountain_dirt", _v3(sub))
 	if grass:
 		grass.set_colors(g.darkened(0.55), g.darkened(0.02))
+	_update_daylight()
 
 ## Учесть размер текущей горы (осыпь у подножия)
 func set_mountain(m: Mountain) -> void:
@@ -126,18 +133,50 @@ func set_mountain(m: Mountain) -> void:
 		ground_mat.set_shader_parameter("mountain_center", Vector2(m.center.x, m.center.z))
 		ground_mat.set_shader_parameter("mountain_r", m.R * 0.92)
 
-## Качество графики: 0 — низкое, 1 — среднее, 2 — высокое
+## Качество графики: 0 — низкое, 1 — среднее, 2 — высокое, 3 — ультра
 func apply_quality(q: int) -> void:
+	q = clampi(q, 0, 3)
 	env.ssao_enabled = q >= 1
-	env.ssil_enabled = q >= 2
+	RenderingServer.environment_set_ssao_quality([0, 1, 2, 3][q] as RenderingServer.EnvironmentSSAOQuality, q < 3, 0.5, 2, 50.0, 300.0)
+	env.ssil_enabled = q >= 3
 	env.glow_enabled = q >= 1
+	# объёмный туман и глобальное освещение — только Forward+ (на «Совместимости» игнорируются)
+	env.volumetric_fog_enabled = q >= 2
+	env.volumetric_fog_density = 0.0045
+	env.volumetric_fog_anisotropy = 0.55
+	env.volumetric_fog_length = [64.0, 64.0, 96.0, 160.0][q]
+	env.volumetric_fog_detail_spread = 2.0
+	env.volumetric_fog_ambient_inject = 0.25
+	env.volumetric_fog_sky_affect = 0.0
+	env.sdfgi_enabled = q >= 3
+	env.sdfgi_use_occlusion = true
+	env.sdfgi_cascades = 4
+	env.sdfgi_min_cell_size = 0.4
+	env.sdfgi_energy = 0.8
+	RenderingServer.environment_set_volumetric_fog_volume_size(128 if q >= 3 else 64, 64)
+	RenderingServer.environment_set_volumetric_fog_filter_active(q >= 2)
 	if grass:
 		grass.set_quality(q)
-	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q >= 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = [140.0, 200.0, 260.0][clampi(q, 0, 2)]
-	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 4096][clampi(q, 0, 2)], true)
-	get_viewport().msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][clampi(q, 0, 2)]
+	sun.directional_shadow_max_distance = [140.0, 200.0, 260.0, 340.0][q]
+	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 4096, 8192][q], true)
+	RenderingServer.directional_soft_shadow_filter_set_quality([1, 2, 3, 4][q] as RenderingServer.ShadowQuality)
+	get_viewport().msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_4X][q]
+	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q >= 1 else Viewport.SCREEN_SPACE_AA_DISABLED
+	# глубина резкости: даль слегка размыта (высокое и ультра)
+	var ca := CameraAttributesPractical.new()
+	ca.dof_blur_far_enabled = q >= 2
+	ca.dof_blur_far_distance = 180.0
+	ca.dof_blur_far_transition = 160.0
+	ca.dof_blur_amount = 0.06
+	world_env.camera_attributes = ca
+	for l in lanterns:
+		(l as OmniLight3D).shadow_enabled = q >= 3
+	if motes:
+		motes.amount = [30, 60, 90, 140][q]
+	if post:
+		post.visible = q >= 1
+		(post.material as ShaderMaterial).set_shader_parameter("grain", 0.0 if q < 2 else 0.035)
 
 func _build_ground() -> void:
 	var body := StaticBody3D.new()
@@ -200,12 +239,12 @@ func _excluded(p: Vector2) -> bool:
 func _build_decor() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2024
-	# ---- лес: рощи вокруг горы, ели и осенние лиственные деревья с подлеском
+	# ---- лес: рощи вокруг горы, ели и лиственные деревья с подлеском
 	var kinds := {
 		"c0": Foliage.conifer_mesh(11), "c1": Foliage.conifer_mesh(12), "c2": Foliage.conifer_mesh(13),
-		"d0": Foliage.deciduous_mesh(21), "d1": Foliage.deciduous_mesh(22), "d2": Foliage.deciduous_mesh(23),
-		"g0": Foliage.deciduous_mesh(24, "summer"),
-		"b0": Foliage.bush_mesh(31), "b1": Foliage.bush_mesh(32, "summer"),
+		"d0": Foliage.deciduous_mesh(21), "d1": Foliage.deciduous_mesh(22, "summer_dark"), "d2": Foliage.deciduous_mesh(23),
+		"g0": Foliage.deciduous_mesh(24, "summer_dark"),
+		"b0": Foliage.bush_mesh(31), "b1": Foliage.bush_mesh(32, "summer_dark"),
 		"f0": Foliage.fern_mesh(41), "f1": Foliage.fern_mesh(42),
 		"s0": Foliage.stump_mesh(51), "l0": Foliage.log_mesh(61), "l1": Foliage.log_mesh(62),
 	}
@@ -251,7 +290,7 @@ func _build_decor() -> void:
 		var s := rng.randf_range(0.8, 1.45)
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.9, 1.15), s))
 		L[key].append(Transform3D(basis, Vector3(p.x, -0.15, p.y)))
-		C[key].append(Color.from_hsv(rng.randf_range(-0.02, 0.03), rng.randf_range(0.0, 0.12), rng.randf_range(0.82, 1.1)))
+		C[key].append(Color.from_hsv(rng.randf_range(0.12, 0.3), rng.randf_range(0.0, 0.12), rng.randf_range(0.82, 1.1)))
 		# подлесок в рощах
 		if sp[2] and rng.randf() < 0.75:
 			for u in rng.randi_range(1, 3):
@@ -262,7 +301,7 @@ func _build_decor() -> void:
 				var uk := "f%d" % (rng.randi() % 2) if roll < 0.45 else ("b%d" % (0 if rng.randf() < 0.7 else 1) if roll < 0.8 else ("s0" if roll < 0.9 else "l%d" % (rng.randi() % 2)))
 				var us := rng.randf_range(0.7, 1.3)
 				L[uk].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * us), Vector3(q.x, 0.0, q.y)))
-				C[uk].append(Color.from_hsv(rng.randf_range(-0.03, 0.03), rng.randf_range(0.0, 0.1), rng.randf_range(0.8, 1.1)))
+				C[uk].append(Color.from_hsv(rng.randf_range(0.12, 0.3), rng.randf_range(0.0, 0.1), rng.randf_range(0.8, 1.1)))
 	# валуны (с мхом)
 	tries = 0
 	while rock_l.size() < 240 and tries < 4000:
@@ -627,10 +666,266 @@ func _build_shop_stall() -> void:
 
 func _process(delta: float) -> void:
 	t += delta
+	_day_tick(delta)
 	for g in processor_gears:
 		g.rotation.z += delta * 1.5
 
-## Время суток: "day", "golden", "night" (пресеты света доделываются в графическом проходе)
-var time_of_day := "golden"
-func set_time_of_day(t: String) -> void:
-	time_of_day = t
+# ----------------------------------------------------------------------
+# Смена суток
+# ----------------------------------------------------------------------
+const DAY_LENGTH := 1200.0     # полные сутки — 20 минут
+const DAY_START := 0.2         # восход
+const DAY_END := 0.85          # закат (день ~13 мин, ночь ~7 мин)
+var day_t := 0.32              # 0..1, 0.5 — полдень
+var day_frozen := false        # «Всегда день» в настройках
+var _biome_cols := {}
+var _sky_timer := 0.0
+var lanterns: Array = []       # {light: OmniLight3D, mat: StandardMaterial3D}
+var lamp_mat: StandardMaterial3D
+var night_amount := 0.0
+var post: ColorRect
+var motes: CPUParticles3D
+var fireflies: CPUParticles3D
+
+## Время суток для проверки и консоли: "day", "noon", "golden"/"evening", "night", "morning" или число 0..1
+func set_time_of_day(v: String) -> void:
+	match v:
+		"day", "noon": day_t = 0.5
+		"morning": day_t = 0.27
+		"golden", "evening": day_t = 0.835
+		"night": day_t = 0.0
+		_: day_t = fposmod(float(v), 1.0)
+	_update_daylight()
+
+func _day_tick(delta: float) -> void:
+	day_frozen = int(GameState.setting("day_cycle") if GameState.setting("day_cycle") != null else 0) == 1
+	if day_frozen:
+		day_t = lerpf(day_t, 0.45, minf(delta * 0.5, 1.0))
+	else:
+		day_t = fposmod(day_t + delta / DAY_LENGTH, 1.0)
+	GameState.data["day_t"] = day_t
+	_sky_timer -= delta
+	if _sky_timer <= 0.0:
+		_sky_timer = 0.25
+		_update_daylight()
+
+func _update_daylight() -> void:
+	if _biome_cols.is_empty():
+		return
+	var is_day := day_t >= DAY_START and day_t <= DAY_END
+	var s: float
+	var el: float
+	if is_day:
+		s = (day_t - DAY_START) / (DAY_END - DAY_START)
+		el = sin(s * PI) * deg_to_rad(64.0)
+	else:
+		s = fposmod(day_t - DAY_END, 1.0) / (1.0 - DAY_END + DAY_START)
+		el = sin(s * PI) * deg_to_rad(48.0)
+	var az := deg_to_rad(-38.0) + (s - 0.5) * deg_to_rad(150.0) + (0.0 if is_day else PI)
+	sun.rotation = Vector3(-maxf(el, deg_to_rad(1.5)), az, 0)
+	var h := sin(el)                              # высота светила 0..1
+	var up := smoothstep(0.0, 0.16, h)            # светило поднялось
+	# день/ночь и закат
+	var dayf := up if is_day else 0.0
+	night_amount = 1.0 - dayf if not is_day else 0.0
+	if not is_day:
+		night_amount = 1.0
+	var edge := 1.0 - smoothstep(0.05, 0.42, h)  # у горизонта
+	var dusk := edge * (1.0 if is_day else 0.0)
+	var dusk_col := Color(1.0, 0.5, 0.26)
+	var bs: Color = _biome_cols["sun"]
+	if is_day:
+		sun.light_color = bs.lerp(Color(1.0, 0.62, 0.36), dusk * 0.85)
+		sun.light_energy = 1.35 * up * (1.0 - dusk * 0.25)
+	else:
+		sun.light_color = Color(0.62, 0.72, 1.0)
+		sun.light_energy = 0.5 * up
+	# смешивание: короткие сумерки, когда солнце у горизонта (ночь подкрадывается плавно)
+	var twilight := 0.0
+	if is_day:
+		twilight = 1.0 - smoothstep(0.0, 0.12, h)
+	else:
+		twilight = 1.0 - smoothstep(0.0, 0.2, h)
+	var nightf := (twilight * 0.6) if is_day else (1.0 - twilight * 0.4)
+	night_amount = nightf
+	var top: Color = _biome_cols["sky_top"]
+	var hor: Color = _biome_cols["sky_horizon"]
+	var fog: Color = _biome_cols["fog"]
+	var n_top := Color(0.02, 0.035, 0.08)
+	var n_hor := Color(0.08, 0.11, 0.19)
+	top = top.lerp(top.darkened(0.35), dusk * 0.6).lerp(n_top, nightf)
+	hor = hor.lerp(Color(1.0, 0.72, 0.5), dusk * 0.45).lerp(n_hor, nightf)
+	fog = fog.lerp(Color(0.98, 0.7, 0.5), dusk * 0.4).lerp(Color(0.05, 0.065, 0.11), nightf)
+	sky_mat.set_shader_parameter("top_color", _v3(top))
+	sky_mat.set_shader_parameter("horizon_color", _v3(hor))
+	sky_mat.set_shader_parameter("ground_color", _v3(Color(_biome_cols["ground"]).darkened(0.45).lerp(Color(0.02, 0.025, 0.04), nightf)))
+	sky_mat.set_shader_parameter("night", nightf)
+	sky_mat.set_shader_parameter("dusk", dusk * (1.0 - nightf))
+	sky_mat.set_shader_parameter("dusk_color", _v3(dusk_col))
+	env.fog_light_color = fog
+	env.ambient_light_energy = lerpf(0.65, 0.38, nightf)
+	env.tonemap_exposure = lerpf(1.0, 1.55, nightf)
+	env.volumetric_fog_albedo = fog.lerp(Color.WHITE, 0.3)
+	env.volumetric_fog_emission = Color(0.02, 0.025, 0.045) * nightf
+	sun.shadow_enabled = sun.light_energy > 0.03
+	# фонари
+	var lamp := smoothstep(0.25, 0.6, nightf)
+	if lamp_mat:
+		lamp_mat.emission_energy_multiplier = 0.2 + lamp * 5.0
+	for l in lanterns:
+		(l as OmniLight3D).light_energy = lamp * 2.6
+		(l as OmniLight3D).visible = lamp > 0.02
+	if motes:
+		motes.emitting = nightf < 0.5
+	if fireflies:
+		fireflies.emitting = nightf > 0.6
+
+## Фонари вдоль главной тропы и у построек: включаются в сумерках
+func _build_lanterns() -> void:
+	lamp_mat = Models.glow_mat(Color8(255, 196, 120), 0.2, 1.0)
+	var post_wood := Models.wood(Color8(92, 64, 40))
+	var iron := Models.metal_mat(Color8(46, 46, 50), 0.5)
+	var spots: Array = []
+	var z := 78.0
+	var side := 1.0
+	while z < 300.0:
+		spots.append(Vector3(6.2 * side, 0, z))
+		side = -side
+		z += 26.0
+	spots.append(Config.mountain["processor_pos"] + Vector3(-14, 0, 2))
+	spots.append(Config.mountain["processor_pos"] + Vector3(14, 0, 2))
+	spots.append(Vector3(55, 0, 124))
+	spots.append(Config.pebble["hall_pos"] + Vector3(10, 0, 9))
+	spots.append(Config.pebble["hall_pos"] + Vector3(-10, 0, 9))
+	spots.append(Config.mountain["site_center"] + Vector3(-12, 0, -30))
+	spots.append(Config.mountain["site_center"] + Vector3(12, 0, -30))
+	var root := Node3D.new()
+	root.name = "Lanterns"
+	add_child(root)
+	for p in spots:
+		var n := Node3D.new()
+		root.add_child(n)
+		n.position = p
+		Models.box(n, Vector3(0.5, 0.4, 0.5), Color.WHITE, Vector3(0, 0.2, 0), Vector3.ZERO, Models.mat(Color8(110, 106, 100), 0.9, 0, 0, false, "stone"), 0.06)
+		Models.cyl(n, 0.13, 0.17, 3.6, Color.WHITE, Vector3(0, 2.2, 0), Vector3.ZERO, 8, post_wood)
+		Models.box(n, Vector3(0.9, 0.1, 0.1), Color.WHITE, Vector3(0.35, 3.85, 0), Vector3.ZERO, iron, 0.02)
+		var lp := Vector3(0.75, 3.35, 0)
+		Models.cyl(n, 0.02, 0.02, 0.4, Color.WHITE, lp + Vector3(0, 0.42, 0), Vector3.ZERO, 4, iron)
+		Models.box(n, Vector3(0.46, 0.06, 0.46), Color.WHITE, lp + Vector3(0, 0.3, 0), Vector3.ZERO, iron, 0.02)
+		Models.box(n, Vector3(0.36, 0.06, 0.36), Color.WHITE, lp + Vector3(0, -0.3, 0), Vector3.ZERO, iron, 0.02)
+		Models.box(n, Vector3(0.3, 0.5, 0.3), Color.WHITE, lp, Vector3.ZERO, lamp_mat, 0.03)
+		for cx in [-1, 1]:
+			for cz in [-1, 1]:
+				Models.box(n, Vector3(0.04, 0.56, 0.04), Color.WHITE, lp + Vector3(0.17 * cx, 0, 0.17 * cz), Vector3.ZERO, iron, 0.0)
+		var l := OmniLight3D.new()
+		l.light_color = Color8(255, 190, 120)
+		l.omni_range = 16.0
+		l.omni_attenuation = 1.4
+		l.light_energy = 0.0
+		l.shadow_enabled = false
+		l.position = lp + Vector3(0, -0.1, 0)
+		n.add_child(l)
+		lanterns.append(l)
+
+## Мягкое круглое пятнышко для частиц
+func _soft_dot() -> Texture2D:
+	var gt := GradientTexture2D.new()
+	gt.width = 32
+	gt.height = 32
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(1.0, 0.5)
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	g.add_point(0.3, Color(1, 1, 1, 0.8))
+	gt.gradient = g
+	return gt
+
+## Пылинки днём и светлячки ночью вокруг игрока
+func _build_ambient_particles() -> void:
+	var dot := _soft_dot()
+	motes = CPUParticles3D.new()
+	motes.amount = 90
+	motes.lifetime = 7.0
+	motes.preprocess = 7.0
+	motes.local_coords = false
+	motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	motes.emission_box_extents = Vector3(14, 5, 14)
+	motes.direction = Vector3(0.3, 0.2, 0.1)
+	motes.spread = 180.0
+	motes.gravity = Vector3(0, 0.02, 0)
+	motes.initial_velocity_min = 0.05
+	motes.initial_velocity_max = 0.25
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.045, 0.045)
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mm.albedo_color = Color(1.0, 0.97, 0.85, 0.55)
+	mm.albedo_texture = dot
+	mm.vertex_color_use_as_albedo = true
+	qm.material = mm
+	motes.mesh = qm
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 0))
+	g.set_color(1, Color(1, 1, 1, 0))
+	g.add_point(0.25, Color(1, 1, 1, 1))
+	g.add_point(0.75, Color(1, 1, 1, 1))
+	motes.color_ramp = g
+	add_child(motes)
+	fireflies = CPUParticles3D.new()
+	fireflies.amount = 60
+	fireflies.lifetime = 6.0
+	fireflies.preprocess = 6.0
+	fireflies.local_coords = false
+	fireflies.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	fireflies.emission_box_extents = Vector3(28, 2.0, 28)
+	fireflies.spread = 180.0
+	fireflies.gravity = Vector3.ZERO
+	fireflies.initial_velocity_min = 0.2
+	fireflies.initial_velocity_max = 0.7
+	fireflies.angular_velocity_min = -90.0
+	fireflies.angular_velocity_max = 90.0
+	var fq := QuadMesh.new()
+	fq.size = Vector2(0.22, 0.22)
+	var fm := StandardMaterial3D.new()
+	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fm.albedo_color = Color(0.85, 1.0, 0.45)
+	fm.albedo_texture = dot
+	fm.vertex_color_use_as_albedo = true
+	fq.material = fm
+	fireflies.mesh = fq
+	var fg := Gradient.new()
+	fg.set_color(0, Color(1, 1, 1, 0))
+	fg.set_color(1, Color(1, 1, 1, 0))
+	fg.add_point(0.2, Color(2, 2, 2, 1))
+	fg.add_point(0.4, Color(0.3, 0.3, 0.3, 1))
+	fg.add_point(0.6, Color(2, 2, 2, 1))
+	fireflies.color_ramp = fg
+	fireflies.emitting = false
+	add_child(fireflies)
+
+## Пылинки и светлячки следуют за камерой
+func follow_camera(p: Vector3) -> void:
+	if motes:
+		motes.global_position = p
+	if fireflies:
+		fireflies.global_position = Vector3(p.x, maxf(p.y - 1.0, 1.5), p.z)
+
+## Постобработка: виньетка, лёгкое зерно и мягкая цветокоррекция (поверх 3D, под интерфейсом)
+func _build_post() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = -10
+	add_child(layer)
+	post = ColorRect.new()
+	post.set_anchors_preset(Control.PRESET_FULL_RECT)
+	post.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/post.gdshader")
+	post.material = m
+	layer.add_child(post)

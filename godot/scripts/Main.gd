@@ -188,6 +188,7 @@ func _auto_run() -> void:
 	var shot := ""
 	var scenario := ""
 	var tool_set := false
+	var time_arg := ""
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot="):
 			shot = a.substr(7)
@@ -204,8 +205,7 @@ func _auto_run() -> void:
 		elif a.begins_with("--pitch="):
 			cam_pitch = float(a.substr(8))
 		elif a.begins_with("--time="):
-			GameState.settings["time_of_day"] = a.substr(7)
-			world.set_time_of_day(a.substr(7))
+			time_arg = a.substr(7)
 	if shot == "" and scenario == "":
 		return
 	hud.help_panel.visible = false
@@ -258,6 +258,11 @@ func _auto_run() -> void:
 		"tp":
 			rig.set_first_person(false)
 			rig.pitch = -0.2
+	if time_arg != "":
+		GameState.set_setting("day_cycle", 1 if time_arg == "day" else 0)
+		world.set_time_of_day(time_arg)
+		world.set_process(false)
+		world._update_daylight()
 	if cam_pos != Vector3.INF:
 		var gy := maxf(mountain.terrain.surface_y(cam_pos.x, cam_pos.z), 0.0)
 		player.global_position = Vector3(cam_pos.x, gy + 1.0, cam_pos.z)
@@ -359,6 +364,7 @@ func _on_hud_button(action: String) -> void:
 func _process(delta: float) -> void:
 	if not ready_done:
 		return
+	world.follow_camera(rig.cam.global_position)
 	if in_menu:
 		_update_menu_cam(delta)
 		player.input_enabled = false
@@ -832,7 +838,10 @@ func _on_command(text: String) -> void:
 		"help":
 			out = "coins N · tool N · bag N · magnet N · speed N · detector N · scanner N · maxall\n" + \
 				"tp hall|processor|mountain|top|pebble · pebble (где настоящий) · move P (0..1)\n" + \
-				"weak (трещина) · newmountain · fps · save · reset yes"
+				"weak (трещина) · newmountain · fps · save · reset yes · time day|evening|night|0..1"
+		"time":
+			world.set_time_of_day(arg if arg != "" else "day")
+			out = "Время суток: %.2f" % world.day_t
 		"coins", "give":
 			GameState.add_coins(float(arg) if arg != "" else 100000.0)
 			out = "Монеты: %s" % Config.fmt(GameState.coins())
