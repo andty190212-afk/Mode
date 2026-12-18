@@ -255,11 +255,11 @@ func in_dig_zone(p: Vector3) -> bool:
 	return d.y > 0.3 and d.x * d.x + d.z * d.z <= (R + 10.0) * (R + 10.0)
 
 ## Возвращает {stones, value, mat} — value до множителей игрока
-func dig(at: Vector3, radius: float, power: float) -> Dictionary:
-	var res := terrain.dig(at, radius, power)
+func dig(at: Vector3, radius: float, power: float, depth := -1.0, normal := Vector3.UP, soft := 99.0, max_hard := 99.0, slow := 1.0) -> Dictionary:
+	var res := terrain.dig(at, radius, power, depth, normal, soft, max_hard, slow)
 	var total: float = res["total"]
 	if total <= 0.0:
-		return {"stones": 0.0, "value": 0.0, "mat": 0}
+		return {"stones": 0.0, "value": 0.0, "mat": 0, "blocked": res["blocked"], "blocked_mat": res["blocked_mat"]}
 	mined_voxels += total
 	var value := 0.0
 	var best := 0
@@ -276,7 +276,7 @@ func dig(at: Vector3, radius: float, power: float) -> Dictionary:
 	if pebbles:
 		pebbles.on_dig(at, radius)
 	dug.emit(at, radius, stones, best)
-	return {"stones": stones, "value": value * spv * float(Config.mountain["coin_per_stone"]), "mat": best}
+	return {"stones": stones, "value": value * spv * float(Config.mountain["coin_per_stone"]), "mat": best, "blocked": false, "blocked_mat": res["blocked_mat"]}
 
 func nodes_in_radius(p: Vector3, radius: float) -> Array:
 	var out := []

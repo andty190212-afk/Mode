@@ -182,8 +182,12 @@ func _start_play() -> void:
 
 ## Автозапуск для проверки: godot -- --shot=путь.png --scenario=dig
 func _auto_run() -> void:
+	var cam_pos := Vector3.INF
+	var cam_yaw := NAN
+	var cam_pitch := NAN
 	var shot := ""
 	var scenario := ""
+	var tool_set := false
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot="):
 			shot = a.substr(7)
@@ -191,6 +195,17 @@ func _auto_run() -> void:
 			scenario = a.substr(11)
 		elif a.begins_with("--tool="):
 			GameState.data["tool_tier"] = int(a.substr(7))
+			tool_set = true
+		elif a.begins_with("--pos="):
+			var v := a.substr(6).split(",")
+			cam_pos = Vector3(float(v[0]), 0, float(v[1]))
+		elif a.begins_with("--yaw="):
+			cam_yaw = float(a.substr(6))
+		elif a.begins_with("--pitch="):
+			cam_pitch = float(a.substr(8))
+		elif a.begins_with("--time="):
+			GameState.settings["time_of_day"] = a.substr(7)
+			world.set_time_of_day(a.substr(7))
 	if shot == "" and scenario == "":
 		return
 	hud.help_panel.visible = false
@@ -200,11 +215,11 @@ func _auto_run() -> void:
 		hud.help_panel.visible = scenario == "help"
 	match scenario:
 		"dig", "pebble":
-			player.global_position = Vector3(16, 0, mountain.R + 4.0)
-			player.global_position.y = maxf(mountain.terrain.surface_y(16, mountain.R + 4.0), 0.0) + 1.0
+			player.global_position = Vector3(16, 0, mountain.R - 2.0)
+			player.global_position.y = maxf(mountain.terrain.surface_y(16, mountain.R - 2.0), 0.0) + 1.0
 			rig.yaw = 0.2
-			rig.pitch = -0.12
-			if GameState.data["tool_tier"] <= 1:
+			rig.pitch = -0.22
+			if GameState.data["tool_tier"] <= 1 and not tool_set:
 				GameState.data["tool_tier"] = 4 if scenario == "dig" else 6
 			player.refresh_tool()
 			await get_tree().create_timer(0.8).timeout
@@ -243,11 +258,18 @@ func _auto_run() -> void:
 		"tp":
 			rig.set_first_person(false)
 			rig.pitch = -0.2
+	if cam_pos != Vector3.INF:
+		var gy := maxf(mountain.terrain.surface_y(cam_pos.x, cam_pos.z), 0.0)
+		player.global_position = Vector3(cam_pos.x, gy + 1.0, cam_pos.z)
+	if not is_nan(cam_yaw):
+		rig.yaw = cam_yaw
+	if not is_nan(cam_pitch):
+		rig.pitch = cam_pitch
 	await get_tree().create_timer(1.5).timeout
 	if shot != "":
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(shot)
-		print("SHOT ", shot)
+		print("SHOT ", shot, " bag=", GameState.bag_count(), " loot=", loot.count(), " mined=", mountain.mined_voxels)
 	get_tree().quit()
 
 func _build_target_ring() -> void:
@@ -442,7 +464,7 @@ func _update_target(hit: Dictionary) -> void:
 	target_mat.emission = col
 	target_ring.visible = true
 	target_ring.global_position = pos + n * 0.15
-	var r: float = minf(tool["dig_radius"], 6.0) * 0.7 if kind != "node" else 1.2
+	var r: float = minf(float(Config.dig_profile(GameState.data["tool_tier"])["w"]), 6.0) * 0.8 if kind != "node" else 1.2
 	target_ring.scale = Vector3.ONE * maxf(r, 1.0)
 	var up := n
 	var side := Vector3.RIGHT if absf(up.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
@@ -491,7 +513,7 @@ func _try_dig(hit: Dictionary) -> void:
 	elif style == "beam":
 		_laser_fx(pos)
 	elif style == "gravity":
-		fx.ring(pos, tool["dig_radius"], Color8(255, 170, 60), 0.6)
+		fx.ring(pos, Config.dig_profile(GameState.data["tool_tier"])["w"], Color8(255, 170, 60), 0.6)
 	if style in ["chop", "slam", "punch"]:
 		Sfx.play("whoosh", player.global_position, -14.0, randf_range(1.2, 1.5))
 	if delay <= 0.02:
@@ -506,15 +528,23 @@ func _apply_hit(kind: String, target: Object, pos: Vector3, normal: Vector3, mul
 		if is_instance_valid(target) and not (target as Node).is_queued_for_deletion():
 			_hit_node(target as OreNode, float(tool["node_damage"]) * mult, tier, pos, false)
 		return
-	var radius: float = tool["dig_radius"]
+	var dp := Config.dig_profile(tier)
+	var radius: float = dp["w"]
+	var depth: float = dp["d"]
 	var power: float = tool["power"] * mult
+	var slow: float = dp["slow"]
 	var crit := false
 	if kind == "weak" and is_instance_valid(target):
-		radius += 6.0
+		radius += 4.0
+		depth += 2.5
 		power = power * 2.5 + 1.0
+		slow = minf(slow * 2.0, 1.0)
 		(target as Node).queue_free()
 		crit = true
-	var res := mountain.dig(pos, radius, power)
+	var res := mountain.dig(pos, radius, power, depth, normal, dp["soft"], dp["max"], slow)
+	if res.get("blocked", false):
+		_too_hard(pos, normal, int(res["blocked_mat"]), tool)
+		return
 	var stones: float = res["stones"]
 	var mat: int = res["mat"]
 	var color: Color = mountain.terrain.palette[mat] if mat > 0 else Color8(130, 120, 110)
@@ -530,6 +560,10 @@ func _apply_hit(kind: String, target: Object, pos: Vector3, normal: Vector3, mul
 			Sfx.play("hit", pos, -6.0 + minf(radius, 8.0), pitch * 1.1, 0.05)
 		Sfx.play("dig", pos, -3.0 + minf(radius * 0.8, 9.0), pitch, 0.03)
 		fx.dust(pos + normal * 0.5, color, radius)
+		# комья земли или щебень: чем твёрже материал и сильнее удар — тем больше
+		var n_deb := clampi(int(2.0 + stones * 0.6 + (2.0 if hard >= 1.5 else 0.0)), 2, 12)
+		loot.debris(pos, normal, color, n_deb, clampf(radius / 2.2, 0.7, 2.5))
+		loot.wake_near(pos, maxf(radius, depth))
 	if style == "throw" or style == "blackhole":
 		Sfx.play("boom", pos, 4.0, 1.0 if style == "throw" else 0.7)
 		fx.flash(pos + normal * 2.0, Color8(255, 190, 120) if style == "throw" else Color8(170, 80, 255), 8.0, radius * 4.0, 0.5)
@@ -560,6 +594,26 @@ func _apply_hit(kind: String, target: Object, pos: Vector3, normal: Vector3, mul
 	if radius >= 5.0:
 		for n in mountain.nodes_in_radius(pos, radius):
 			_hit_node(n, float(tool["node_damage"]) * mult * 0.5, tier, n.global_position, true)
+
+## Инструмент не берёт этот материал: звон, искры и подсказка
+func _too_hard(pos: Vector3, normal: Vector3, mat: int, tool: Dictionary) -> void:
+	Sfx.play("clang", pos, -6.0, randf_range(1.2, 1.4))
+	fx.sparks(pos + normal * 0.3, Color8(255, 230, 170), 10)
+	fx.dust(pos + normal * 0.4, Color8(150, 145, 140), 1.0)
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - clang_t < 2.5:
+		return
+	clang_t = now
+	var mname: String = Config.materials[mat]["name"] if mat > 0 and mat < Config.materials.size() else "Rock"
+	var ru: String = Config.mat_names_ru.get(mname, "камень")
+	var need := ""
+	var hard: float = Config.materials[mat]["hardness"] if mat > 0 else 1.5
+	for t in range(1, Config.tools.size() + 1):
+		if Config.dig_efficiency(t, hard) > 0.0:
+			need = Config.tool_def(t)["name"]
+			break
+	var who: String = "Руками" if GameState.data["tool_tier"] <= 1 else String(tool["name"])
+	GameState.notify.emit("%s %s не взять. Нужен инструмент покрепче: %s" % [who, ru, need], Color8(255, 170, 140))
 
 func _hit_node(node: OreNode, dmg: float, tier: int, pos: Vector3, silent: bool) -> void:
 	var r := node.damage(dmg, tier, silent)

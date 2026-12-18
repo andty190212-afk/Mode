@@ -92,6 +92,20 @@ static func _make(kind: String) -> void:
 					out.set_pixel(x, y, Color(v, v * 0.99, v * 0.97))
 					var b := base.get_pixel(x, y).r * 0.6 + cr * 0.4
 					bump.set_pixel(x, y, Color(b, b, b))
+		"bark":
+			# вытянутые вдоль ствола пластины коры с тёмными трещинами
+			var cells := _noise_img(S, 48, 0.07, 71, 1, true)
+			cells.resize(S, S, Image.INTERPOLATE_CUBIC)
+			var fib := _streaks(72, 256, 24, 0.06)
+			var blot := _noise_img(S, S, 0.02, 73, 3)
+			for y in S:
+				for x in S:
+					var cr := smoothstep(0.0, 0.12, cells.get_pixel(x, y).r)
+					var f := fib.get_pixel(x, y).r
+					var v := (0.55 + 0.4 * cr) * (0.85 + f * 0.2) * (0.9 + blot.get_pixel(x, y).r * 0.15)
+					out.set_pixel(x, y, Color(v, v * 0.95, v * 0.88))
+					var b := cr * 0.8 + f * 0.2
+					bump.set_pixel(x, y, Color(b, b, b))
 		"rubber":
 			var nz := _noise_img(S, S, 0.2, 51, 2)
 			for y in S:

@@ -61,6 +61,17 @@ func _run() -> void:
 	var sp2 := _surface_point(-35, 20)
 	var r1: Dictionary = m.dig(sp2, 2.0, 0.35)
 	check(r1["stones"] > 0.2 and r1["stones"] < 6.0, "удар руками даёт немного камней (%.2f)" % r1["stones"])
+	# твёрдость: руки не берут камень, ложка — очень медленно, кирка — нормально
+	var deep := _surface_point(12, -10) - Vector3(0, 14.0, 0)
+	var hp := Config.dig_profile(1)
+	var rh: Dictionary = m.dig(deep, hp["w"], 0.35, hp["d"], Vector3.UP, hp["soft"], hp["max"], hp["slow"])
+	check(rh["stones"] == 0.0 and rh["blocked"], "руками камень не копается")
+	var spn := Config.dig_profile(2)
+	var rs: Dictionary = m.dig(deep, spn["w"], Config.tool_def(2)["power"], spn["d"], Vector3.UP, spn["soft"], spn["max"], spn["slow"])
+	var pk := Config.dig_profile(4)
+	var rp: Dictionary = m.dig(deep + Vector3(6, 0, 0), pk["w"], Config.tool_def(4)["power"], pk["d"], Vector3.UP, pk["soft"], pk["max"], pk["slow"])
+	check(rs["stones"] > 0.0 and rs["stones"] < rp["stones"] * 0.25, "ложка копает камень, но очень медленно (%.3f против кирки %.2f)" % [rs["stones"], rp["stones"]])
+	check(Config.dig_profile(1)["d"] < Config.dig_profile(4)["d"], "кирка копает глубже рук")
 	# нельзя копать землю под горой
 	var rz: Dictionary = m.dig(Vector3(0, 0.2, m.R + 30.0), 3.0, 2.0)
 	check(rz["stones"] == 0.0, "вне горы не копается")

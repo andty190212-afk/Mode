@@ -558,7 +558,9 @@ func update_hud(delta: float, info: Dictionary) -> void:
 	sb.bg_color = fill_col
 	var tool := GameState.tool()
 	tool_name_lbl.text = tool["name"]
-	tool_sub_lbl.text = "Воронка %.1f · дальность %d" % [tool["dig_radius"], tool["range"]]
+	var tier: int = GameState.data["tool_tier"]
+	var dpf := Config.dig_profile(tier)
+	tool_sub_lbl.text = "%.1f×%.1f · %s" % [dpf["w"], dpf["d"], Config.dig_reach_text(tier)]
 	var key := "tool%d" % GameState.data["tool_tier"]
 	if key != tool_icon_key:
 		var tex := IconFactory.get_icon(key)

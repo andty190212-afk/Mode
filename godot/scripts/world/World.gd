@@ -200,70 +200,100 @@ func _excluded(p: Vector2) -> bool:
 func _build_decor() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2024
-	# деревья (MultiMesh): ели из трёх ярусов и лиственные с пышной кроной
-	var trunk_mm := _multimesh(_cyl_mesh(0.45, 0.75, 4.0, 7), _tint_mat(Color8(120, 88, 60), 0.9))
-	var pine_a := _multimesh(_cone_mesh(3.6, 6.0, 8), _tint_mat(Color8(46, 98, 58), 0.85))
-	var pine_b := _multimesh(_cone_mesh(2.8, 5.0, 8), _tint_mat(Color8(54, 112, 64), 0.85))
-	var pine_c := _multimesh(_cone_mesh(1.9, 4.0, 8), _tint_mat(Color8(64, 126, 72), 0.85))
-	var crown := _multimesh(_ico_mesh(3.0), _tint_mat(Color8(92, 146, 62), 0.85))
-	var bush := _multimesh(_ico_mesh(1.4), _tint_mat(Color8(78, 128, 56), 0.9))
-	var rock_mm := _multimesh(Models.rock_mesh(1.0, 9), _tint_mat(Color8(146, 142, 134), 0.95))
-	var L := {"trunk": [], "pa": [], "pb": [], "pc": [], "crown": [], "bush": [], "rock": []}
-	var C := {"trunk": [], "pa": [], "pb": [], "pc": [], "crown": [], "bush": [], "rock": []}
+	# ---- лес: рощи вокруг горы, ели и осенние лиственные деревья с подлеском
+	var kinds := {
+		"c0": Foliage.conifer_mesh(11), "c1": Foliage.conifer_mesh(12), "c2": Foliage.conifer_mesh(13),
+		"d0": Foliage.deciduous_mesh(21), "d1": Foliage.deciduous_mesh(22), "d2": Foliage.deciduous_mesh(23),
+		"g0": Foliage.deciduous_mesh(24, "summer"),
+		"b0": Foliage.bush_mesh(31), "b1": Foliage.bush_mesh(32, "summer"),
+		"f0": Foliage.fern_mesh(41), "f1": Foliage.fern_mesh(42),
+		"s0": Foliage.stump_mesh(51), "l0": Foliage.log_mesh(61), "l1": Foliage.log_mesh(62),
+	}
+	var L := {}
+	var C := {}
+	for k in kinds:
+		L[k] = []
+		C[k] = []
+	var rock_l := []
+	var rock_c := []
+	var min_r: float = Config.mountain["max_radius"] + 14.0
+	var groves := []
 	var tries := 0
-	var trees := 0
-	while trees < 520 and tries < 8000:
+	while groves.size() < 70 and tries < 4000:
 		tries += 1
 		var a := rng.randf() * TAU
-		var r := rng.randf_range(125.0, 640.0)
-		# рощицы: деревья чаще растут кучками
-		var p := Vector2(cos(a) * r, sin(a) * r)
-		if _excluded(p):
+		var r := rng.randf_range(min_r + 20.0, 620.0)
+		var gp := Vector2(cos(a) * r, sin(a) * r)
+		if _excluded(gp):
 			continue
-		trees += 1
-		var s := rng.randf_range(0.8, 1.7)
-		var tint := Color.from_hsv(rng.randf_range(-0.03, 0.04), rng.randf_range(0.0, 0.15), rng.randf_range(0.85, 1.12))
-		var yaw := rng.randf() * TAU
-		var basis := Basis(Vector3.UP, yaw).scaled(Vector3.ONE * s)
-		L["trunk"].append(Transform3D(basis, Vector3(p.x, 2.0 * s, p.y)))
-		C["trunk"].append(Color(1, 1, 1))
-		if rng.randf() < 0.58:
-			L["pa"].append(Transform3D(basis, Vector3(p.x, 6.0 * s, p.y)))
-			L["pb"].append(Transform3D(basis.rotated(Vector3.UP, 0.4), Vector3(p.x, 9.0 * s, p.y)))
-			L["pc"].append(Transform3D(basis.rotated(Vector3.UP, 0.8), Vector3(p.x, 11.8 * s, p.y)))
-			for k in ["pa", "pb", "pc"]:
-				C[k].append(tint)
+		groves.append([gp, rng.randf_range(16.0, 42.0), rng.randf()])
+	# рощи + одиночные деревья
+	var spots := []
+	for g in groves:
+		var n := int(g[1] * 0.75)
+		for i in n:
+			var off: Vector2 = Vector2.from_angle(rng.randf() * TAU) * float(g[1]) * sqrt(rng.randf())
+			spots.append([g[0] + off, g[2], true])
+	for i in 260:
+		var a := rng.randf() * TAU
+		var r := rng.randf_range(min_r + 10.0, 640.0)
+		spots.append([Vector2(cos(a) * r, sin(a) * r), rng.randf(), false])
+	for sp in spots:
+		var p: Vector2 = sp[0]
+		if _excluded(p) or p.length() < min_r:
+			continue
+		var conifer_share: float = 0.25 + 0.5 * float(sp[1])
+		var key := ""
+		if rng.randf() < conifer_share:
+			key = "c%d" % (rng.randi() % 3)
 		else:
-			for k in 3:
-				var off := Vector3(rng.randf_range(-1.6, 1.6), rng.randf_range(-0.6, 1.4), rng.randf_range(-1.6, 1.6)) * s
-				var cs := s * rng.randf_range(0.75, 1.1)
-				L["crown"].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(cs, cs * 0.9, cs)), Vector3(p.x, 6.4 * s, p.y) + off))
-				C["crown"].append(tint)
-		# кусты у подножия
-		if rng.randf() < 0.5:
-			var bp := p + Vector2(rng.randf_range(-4, 4), rng.randf_range(-4, 4))
-			var bs := rng.randf_range(0.7, 1.4)
-			L["bush"].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(bs, bs * 0.75, bs)), Vector3(bp.x, 0.6 * bs, bp.y)))
-			C["bush"].append(tint)
+			key = "g0" if rng.randf() < 0.15 else "d%d" % (rng.randi() % 3)
+		var s := rng.randf_range(0.8, 1.45)
+		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.9, 1.15), s))
+		L[key].append(Transform3D(basis, Vector3(p.x, -0.15, p.y)))
+		C[key].append(Color.from_hsv(rng.randf_range(-0.02, 0.03), rng.randf_range(0.0, 0.12), rng.randf_range(0.82, 1.1)))
+		# подлесок в рощах
+		if sp[2] and rng.randf() < 0.75:
+			for u in rng.randi_range(1, 3):
+				var q := p + Vector2(rng.randf_range(-5, 5), rng.randf_range(-5, 5))
+				if _excluded(q):
+					continue
+				var roll := rng.randf()
+				var uk := "f%d" % (rng.randi() % 2) if roll < 0.45 else ("b%d" % (0 if rng.randf() < 0.7 else 1) if roll < 0.8 else ("s0" if roll < 0.9 else "l%d" % (rng.randi() % 2)))
+				var us := rng.randf_range(0.7, 1.3)
+				L[uk].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * us), Vector3(q.x, 0.0, q.y)))
+				C[uk].append(Color.from_hsv(rng.randf_range(-0.03, 0.03), rng.randf_range(0.0, 0.1), rng.randf_range(0.8, 1.1)))
+	# валуны (с мхом)
 	tries = 0
-	while L["rock"].size() < 190 and tries < 3000:
+	while rock_l.size() < 240 and tries < 4000:
 		tries += 1
 		var a := rng.randf() * TAU
-		var r := rng.randf_range(100.0, 520.0)
+		var r := rng.randf_range(min_r - 4.0, 560.0)
 		var p := Vector2(cos(a) * r, sin(a) * r)
 		if _excluded(p):
 			continue
-		var s := rng.randf_range(0.5, 3.4)
-		L["rock"].append(Transform3D(Basis(Vector3(rng.randf(), 1, rng.randf()).normalized(), rng.randf() * TAU).scaled(Vector3(s, s * 0.7, s)), Vector3(p.x, s * 0.25, p.y)))
-		var v := rng.randf_range(0.82, 1.1)
-		C["rock"].append(Color(v, v, v * rng.randf_range(0.95, 1.05)))
-	_fill_mm(trunk_mm, L["trunk"], C["trunk"])
-	_fill_mm(pine_a, L["pa"], C["pa"])
-	_fill_mm(pine_b, L["pb"], C["pb"])
-	_fill_mm(pine_c, L["pc"], C["pc"])
-	_fill_mm(crown, L["crown"], C["crown"])
-	_fill_mm(bush, L["bush"], C["bush"])
-	_fill_mm(rock_mm, L["rock"], C["rock"])
+		var s := rng.randf_range(0.5, 3.2)
+		rock_l.append(Transform3D(Basis(Vector3(rng.randf(), 1, rng.randf()).normalized(), rng.randf() * TAU).scaled(Vector3(s, s * 0.7, s)), Vector3(p.x, s * 0.2, p.y)))
+		var v := rng.randf_range(0.8, 1.08)
+		rock_c.append(Color(v, v, v * rng.randf_range(0.95, 1.05)))
+	for k in kinds:
+		if L[k].is_empty():
+			continue
+		var mmi := _multimesh(kinds[k], null)
+		_fill_mm(mmi, L[k], C[k])
+		if k.begins_with("f") or k.begins_with("b") or k.begins_with("s") or k.begins_with("l"):
+			mmi.visibility_range_end = 190.0
+			mmi.visibility_range_end_margin = 20.0
+			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			if k.begins_with("f"):
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var rock_mat := ShaderMaterial.new()
+	rock_mat.shader = load("res://shaders/rock.gdshader")
+	rock_mat.set_shader_parameter("stone_tex", Textures.albedo("stone"))
+	rock_mat.set_shader_parameter("stone_nrm", Textures.normal("stone"))
+	rock_mat.set_shader_parameter("noise_tex", VoxelTerrain.detail_noise_texture())
+	var rock_mm := _multimesh(Models.rock_mesh(1.0, 9), rock_mat)
+	_fill_mm(rock_mm, rock_l, rock_c)
 	# дальние горы на горизонте (два слоя, растворяются в дымке)
 	for layer in 2:
 		var far_mm := _multimesh(_cone_mesh(1.0, 1.0, 7), _tint_mat(Color8(118, 138, 150) if layer == 0 else Color8(140, 160, 176), 1.0))
@@ -599,3 +629,8 @@ func _process(delta: float) -> void:
 	t += delta
 	for g in processor_gears:
 		g.rotation.z += delta * 1.5
+
+## Время суток: "day", "golden", "night" (пресеты света доделываются в графическом проходе)
+var time_of_day := "golden"
+func set_time_of_day(t: String) -> void:
+	time_of_day = t

@@ -347,10 +347,15 @@ func _apply_chunk(c: Vector3i, verts: PackedVector3Array, norms: PackedVector3Ar
 # Копание
 # ----------------------------------------------------------------------
 ## Возвращает {"total": объём в вокселях Roblox, "removed": {mat_id: объём}}
-func dig(center: Vector3, radius: float, power: float) -> Dictionary:
-	var r := radius + 2.0
-	var lo := ((center - Vector3.ONE * (r + VS)) - origin) / VS
-	var hi := ((center + Vector3.ONE * (r + VS)) - origin) / VS
+## Выкопать воронку-эллипсоид: radius — ширина (вдоль поверхности), depth — глубина (внутрь по нормали).
+## soft/max_hard/slow — какие материалы инструмент берёт (см. Config.dig_profiles).
+func dig(center: Vector3, radius: float, power: float, depth := -1.0, normal := Vector3.UP, soft := 99.0, max_hard := 99.0, slow := 1.0) -> Dictionary:
+	if depth < 0.0:
+		depth = radius
+	var n_in := -normal.normalized() if normal.length() > 0.01 else Vector3.DOWN
+	var reach := maxf(radius, depth) * 1.45 + VS
+	var lo := ((center - Vector3.ONE * reach) - origin) / VS
+	var hi := ((center + Vector3.ONE * reach) - origin) / VS
 	var i0 := clampi(int(floor(lo.x)), 1, nx - 2)
 	var j0 := clampi(int(floor(lo.y)), 1, ny - 2)
 	var k0 := clampi(int(floor(lo.z)), 1, nz - 2)
@@ -359,7 +364,8 @@ func dig(center: Vector3, radius: float, power: float) -> Dictionary:
 	var k1 := clampi(int(ceil(hi.z)), 1, nz - 2)
 	var removed := {}
 	var total := 0.0
-	var soft := radius * 0.5 + 2.0
+	var blocked := 0.0
+	var blocked_mat := 0
 	for k in range(k0, k1 + 1):
 		for j in range(j0, j1 + 1):
 			var y := origin.y + j * VS
@@ -374,12 +380,25 @@ func dig(center: Vector3, radius: float, power: float) -> Dictionary:
 				var rel := p - dig_center
 				if rel.x * rel.x + rel.z * rel.z > dig_limit_r2:
 					continue
-				var fall := clampf((r - p.distance_to(center)) / soft, 0.0, 1.0)
+				var d := p - center
+				var a := d.dot(n_in)
+				var side := (d - n_in * a).length()
+				var dn := sqrt(pow(side / radius, 2.0) + pow(a / depth, 2.0))
+				# на расстоянии «ширина/глубина» сила вдвое меньше, дальше быстро сходит на нет
+				var fall := clampf(0.5 + (1.0 - dn) * 1.2, 0.0, 1.0)
 				if fall <= 0.0:
 					continue
 				var m := mats[id]
 				var hard: float = Config.materials[m]["hardness"] if m < Config.materials.size() else 1.5
-				var take := minf(o, power * fall / hard)
+				var eff := 1.0
+				if hard > soft + 0.001:
+					eff = slow if hard <= max_hard + 0.001 else 0.0
+				if eff <= 0.0:
+					blocked += o * fall
+					if blocked_mat == 0 or hard > float(Config.materials[blocked_mat]["hardness"]):
+						blocked_mat = m
+					continue
+				var take := minf(o, power * fall * eff / hard)
 				if take <= 0.0:
 					continue
 				o -= take
@@ -393,7 +412,7 @@ func dig(center: Vector3, radius: float, power: float) -> Dictionary:
 	var scale := VS * VS * VS / ROBLOX_VOXEL
 	for key in removed.keys():
 		removed[key] *= scale
-	return {"total": total * scale, "removed": removed}
+	return {"total": total * scale, "removed": removed, "blocked": blocked > 0.05 and total * scale < 0.05, "blocked_mat": blocked_mat}
 
 func _mark_dirty(i: int, j: int, k: int) -> void:
 	# образец влияет на ячейки (i-1..i) — значит, возможно, на соседний чанк

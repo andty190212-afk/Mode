@@ -287,7 +287,8 @@ func refresh() -> void:
 		"tool":
 			for i in Config.tools.size():
 				var t: Dictionary = Config.tools[i]
-				var stats := ["Воронка %.1f" % t["dig_radius"], "Сила %.2f" % t["power"], "Руды %d" % t["node_damage"], "Дальность %d" % t["range"]]
+				var dpf := Config.dig_profile(i + 1)
+				var stats := ["Ширина %.1f" % dpf["w"], "Глубина %.1f" % dpf["d"], "Берёт: %s" % Config.dig_reach_text(i + 1), "Дальность %d" % t["range"]]
 				_card(t["name"], t["desc"], stats, t["price"], _state_for(d["tool_tier"], i + 1), "tool", i + 1, "tool%d" % (i + 1))
 		"bag":
 			for i in Config.bags.size():
