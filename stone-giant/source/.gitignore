@@ -1,0 +1,7 @@
+__pycache__/
+cache/
+bake/
+*.npz
+F_*.png
+tile.png
+venv/
