@@ -1,0 +1,6 @@
+"""order of the demo video"""
+S = lambda *q, **k: dict(seq=list(q), **k)
+W = ('QM', 'S', 'B')
+SHOW = [S(('Idle', 1.)), S(('Walk', 3)), S(('Run', 5), views=('q', 's', 'b')), S(('Jump_Start', 1), ('Jump_Air', .55), ('Land', 1), air=.813, views=W), S(('Dash_Forward', 1), views=W), S(('Dash_Back', 1), views=W), S(('Dash_Left', 1), views=('FM', 'S', 'B')), S(('Dash_Right', 1), views=('FM', 'S', 'B')),
+        S(('Block_Start', 1), ('Block_Loop', 1), ('Block_Hit', 1), ('Block_Loop', .5), ('Block_End', 1)), S(('Hit', 1), hold=.4), S(('Hit_Heavy', 1), hold=.4, views=W), S(('Stun', 1)), S(('Combo_1', 1), ('Combo_1_Recover', 1), views=W), S(('Combo_2', 1), ('Combo_2_Recover', 1), views=W), S(('Combo_3', 1), ('Combo_3_Recover', 1), views=W), S(('Combo_4', 1), ('Combo_4_Recover', 1), views=W), S(('Combo_5', 1), views=W), S(('Combo_Full', 1), views=W, speeds=[(1, ''), (2, 'замедлено вдвое')]),
+        S(('Scythe_Spin_Start', 1), ('Scythe_Spin', 2), ('Scythe_Spin_End', 1), views=W), S(('Scythe_Throw', 1), ('Scythe_Away', 1), ('Scythe_Catch', 1), views=('XM', 'XT', 'XB'), shadow=(3.8, (0, -1.9, .9))), S(('Circle_Attack', 1), views=('Y', 'YT', 'B'), shadow=(3.6, (0, 0, .9))), S(('Ritual_Activate', 1), ('Ritual_Idle', 1), ('Ritual_Tech_1', 1), ('Ritual_Idle', .25), ('Ritual_Tech_2', 1), ('Ritual_End', 1), views=W), S(('Death', 1), views=W, hold=1.2)]
