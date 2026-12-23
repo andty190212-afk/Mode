@@ -85,6 +85,15 @@ def label(im, e, who, fps, H):
     d.text((x, y), nm, font=f1, fill=(255, 255, 255, 255)); d.text((x, y + int(60 * s)), RU[who].get(clip, '') + (' · цикл' if e[6] != 1 or clip in LOOP[who] else '') + (f' · {e[7]}' if e[7] else ''), font=f2, fill=(255, 214, 140, 255)); return im
 
 
+def content(who, tex):
+    """pictures kept from an earlier run are only taken again if neither the movements nor the model have changed"""
+    import glob
+    h = hashlib.md5()
+    for f in sorted({f'{who}_{x}.py' for x in ('anim', 'rig', 'model', 'asm')} | {'fighter.py', 'cloth.py', 'cover.py', 'skel.py', 'rast.py', 'multi.py', 'rv.py', f'cover_{who}.npz', 'grasp.py', *glob.glob('grasp*.npz'), *glob.glob(f'out/{who}/rig*.npz'), *glob.glob(f'out/{who}/*_{tex}*.png'), *glob.glob(f'out/{who}/*{tex}*.npz')}):
+        if os.path.exists(f): h.update(f.encode()); h.update(open(f, 'rb').read())
+    return h.hexdigest()
+
+
 LOOP = {}
 
 if __name__ == '__main__':
@@ -94,7 +103,7 @@ if __name__ == '__main__':
         k = e[:6]
         if k not in key: key[k] = len(uniq); uniq.append(e)
         order.append((key[k], e))
-    h = hashlib.md5(json.dumps([str(u) for u in uniq] + [H, tex]).encode()).hexdigest()[:10]; d = f'frames/{who}_{h}'; os.makedirs(d, exist_ok=True); print(len(L), 'pictures,', len(uniq), 'different,', round(len(L) / fps, 1), 's', d, flush=True)
+    h = hashlib.md5(json.dumps([str(u) for u in uniq] + [H, tex, content(who, tex)]).encode()).hexdigest()[:10]; d = f'frames/{who}_{h}'; os.makedirs(d, exist_ok=True); print(len(L), 'pictures,', len(uniq), 'different,', round(len(L) / fps, 1), 's', d, flush=True)
     from multi import load
     import rast
     [load(who, tex, m) for m in sorted({e[1] for e in uniq})]; todo = [(n, e, who, H, tex, d) for n, e in enumerate(uniq) if not os.path.exists(f'{d}/{n:06d}.jpg')]; done = 0

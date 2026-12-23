@@ -26,6 +26,50 @@ def radii(sk, M, W, J, lab, names, side):
     return out
 
 
+def samples(sk, M, W, J, lab, legs, L):
+    """points of the leg's outside with their weights (the outermost of every cell of the measured shape): the skinning bends hip and knee softly, so their shape changes with the pose"""
+    V, T = M['V'], M['T']; B = [sk.ix[a + b] for a in ('Left', 'Right') for b in ('UpperLeg', 'LowerLeg', 'Foot', 'Toes')] + [sk.ix['Hips']]; Wd = np.stack([(W * (J == b)).sum(1) for b in B], 1); Wd /= np.maximum(Wd.sum(1, keepdims=True), 1e-6); u, v = (a.ravel() for a in np.meshgrid(np.linspace(0, 1, 7), np.linspace(0, 1, 7))); k = u + v <= 1.0001; b = np.stack([1 - u[k] - v[k], u[k], v[k]], 1); out = [[], [], []]
+    for n, side in enumerate(('Left', 'Right')):
+        s = 1 - 2 * n; t = T[np.isin(lab, legs[side])[T].all(1)]; t = t[(V[t][:, :, 0] * s > -.005).all(1)]; X = np.einsum('kj,njd->nkd', b, V[t]).reshape(-1, 3); Q = np.einsum('kj,njd->nkd', b, Wd[t]).reshape(-1, len(B))
+        for g in range(3 * n, 3 * n + 3):
+            _, p, e, l, ex, ey, _ = L[g]; w = X - p; h = w @ e; d = w - np.outer(h, e); r = np.linalg.norm(d, axis=1); an = np.arctan2(d @ ey, d @ ex) / (2 * np.pi) % 1 * NA; f = (h / l - T0) / (T1 - T0) * (NT - 1); m = np.where((f > -.5) & (f < NT - .5) & (r < .16))[0]; c = np.round(f[m]).astype(int) * NA + np.round(an[m]).astype(int) % NA; o = np.argsort(r[m]); best = np.full(NT * NA, -1); best[c[o]] = m[o]; best = best[best >= 0]; out[0].append(X[best]); out[1].append(Q[best]); out[2].append(np.full(len(best), g))
+    return dict(cX=np.concatenate(out[0]), cW=np.concatenate(out[1]), cg=np.concatenate(out[2]), cb=np.array(B))
+
+
+@njit(cache=True, fastmath=True)
+def _shape(D, X, SP, cX, cW, cg, cb, lb, lp, le, lL, lx, ly, R):
+    F = D.shape[0]; q = np.zeros(3); w = np.zeros(3)
+    for f in range(F):
+        for n in range(cX.shape[0]):
+            q[:] = 0
+            for i in range(cb.shape[0]):
+                a = cW[n, i]
+                if a < 1e-5: continue
+                b = cb[i]
+                for r in range(3):
+                    s = X[f, b, r]
+                    for c in range(3): s += D[f, b, r, c] * (cX[n, c] - SP[b, c])
+                    q[r] += a * s
+            g = cg[n]; b = lb[g]; h = 0.; x = 0.; y = 0.
+            for r in range(3): w[r] = D[f, b, 0, r] * (q[0] - X[f, b, 0]) + D[f, b, 1, r] * (q[1] - X[f, b, 1]) + D[f, b, 2, r] * (q[2] - X[f, b, 2])
+            for r in range(3): u = w[r] + SP[b, r] - lp[g, r]; h += u * le[g, r]; x += u * lx[g, r]; y += u * ly[g, r]
+            t = (h / lL[g] - T0) / (T1 - T0) * (NT - 1); rr = np.sqrt(x * x + y * y)
+            if t < 0 or t > NT - 1 or rr > .16: continue
+            a = np.arctan2(y, x) / (2 * np.pi) * NA; a = a + NA if a < 0 else a; i0 = int(round(t)); j0 = int(round(a)) % NA
+            for di in (-1, 0, 1):                                                                     # the neighbours count too
+                for dj in (-1, 0, 1):
+                    i = i0 + di
+                    if i < 0 or i >= NT: continue
+                    j = (j0 + dj) % NA
+                    if rr > R[f, g, i, j]: R[f, g, i, j] = rr
+
+
+def shapes(S, d):
+    """radius of the limbs: one table for all frames, or one per frame if the points of the surface were kept"""
+    if 'cX' not in d: return d['R'][None]
+    R = np.zeros((S.F,) + d['R'].shape); _shape(S.D, S.X, S.sk.P, d['cX'], d['cW'], d['cg'], d['cb'], d['bone'], d['p'], d['e'], d['L'], d['ex'], d['ey'], R); return R
+
+
 def tube(sk, M, lab, names, a, c):
     """the same for a sleeve: radius about the line from joint a to joint c, 0 where there is no cloth"""
     V, T = M['V'], M['T']; t = T[np.isin(lab, names)[T].all(1)]; u, v = (q.ravel() for q in np.meshgrid(np.linspace(0, 1, 5), np.linspace(0, 1, 5))); k = u + v <= 1.0001; b = np.stack([1 - u[k] - v[k], u[k], v[k]], 1); X = np.einsum('kj,njd->nkd', b, V[t]).reshape(-1, 3); p, q = sk.P[sk.ix[a]], sk.P[sk.ix[c]]; e = q - p; L = np.linalg.norm(e); e = e / L; ex = nrm(np.array([0., 0, 1.]) - e * e[2]); ey = np.cross(e, ex); w = X - p; h = w @ e; d = w - np.outer(h, e); r = np.linalg.norm(d, axis=1); an = np.arctan2(d @ ey, d @ ex) / (2 * np.pi) % 1 * NA; f = (h / L - T0) / (T1 - T0) * (NT - 1); R = np.zeros((NT, NA)); m = (f > -.5) & (f < NT - .5) & (r < .24)
@@ -33,9 +77,9 @@ def tube(sk, M, lab, names, a, c):
     return sk.ix[a], p, e, L, ex, ey, R
 
 
-def prepare(who, cloth, legs, sleeve=None):
+def prepare(who, cloth, legs, sleeve=None, soft=False):
     am = importlib.import_module(who + '_asm'); M = am.assemble(); d = np.load(f'out/{who}/rig.npz'); lab = np.array([str(x) for x in M['label']]); sk = importlib.import_module(who + '_anim').SK; i, ed, rim, tri = shell(M, lab, cloth); L = [x for s in ('Left', 'Right') for x in radii(sk, M, d['W'], d['J'], lab, legs[s], s)]
-    np.savez_compressed(f'cover_{who}.npz', V=M['V'][i].astype(float), N=M['N'][i].astype(float), J=d['J'][i].astype(np.int64), W=d['W'][i].astype(float), bone=np.array([x[0] for x in L]), p=np.array([x[1] for x in L]), e=np.array([x[2] for x in L]), L=np.array([x[3] for x in L]), ex=np.array([x[4] for x in L]), ey=np.array([x[5] for x in L]), R=np.array([x[6] for x in L]), edge=ed, rim=rim, tri=tri, **({} if sleeve is None else dict(zip(('sbone', 'sp', 'se', 'sL', 'sex', 'sey', 'sR'), (np.array(v) for v in zip(*[tube(sk, M, lab, *q) for q in sleeve])))))); print(who, len(i), 'places on the outside; radius of thigh, shin, foot', *[x[6].max().round(3) for x in L[:3]])
+    np.savez_compressed(f'cover_{who}.npz', V=M['V'][i].astype(float), N=M['N'][i].astype(float), J=d['J'][i].astype(np.int64), W=d['W'][i].astype(float), bone=np.array([x[0] for x in L]), p=np.array([x[1] for x in L]), e=np.array([x[2] for x in L]), L=np.array([x[3] for x in L]), ex=np.array([x[4] for x in L]), ey=np.array([x[5] for x in L]), R=np.array([x[6] for x in L]), edge=ed, rim=rim, tri=tri, **(samples(sk, M, d['W'], d['J'], lab, legs, L) if soft else {}), **({} if sleeve is None else dict(zip(('sbone', 'sp', 'se', 'sL', 'sex', 'sey', 'sR'), (np.array(v) for v in zip(*[tube(sk, M, lab, *q) for q in sleeve])))))); print(who, len(i), 'places on the outside; radius of thigh, shin, foot', *[x[6].max().round(3) for x in L[:3]])
 
 
 @njit(cache=True, fastmath=True)
@@ -48,6 +92,7 @@ def _lay(P, X0, D, X, SP, V, N, J, W, ch, JB, lb, lp, le, lL, lx, ly, lR, gap, f
     dP = np.zeros((C * K, 3)); w = np.zeros(3); z3 = np.zeros(3); sn = np.zeros(3)
     for f in range(F):
         dP[:] = 0; any_ = False
+        ff = f if lR.shape[0] > 1 else 0
         if on_[f] <= 0: continue
         for v in range(n):
             q[v] = 0
@@ -88,7 +133,7 @@ def _lay(P, X0, D, X, SP, V, N, J, W, ch, JB, lb, lp, le, lL, lx, ly, lR, gap, f
                     if rr > .16: continue
                     a = np.arctan2(y, x) / (2 * np.pi) * NA
                     if a < 0: a += NA
-                    i0 = int(t); j0 = int(a) % NA; ft = t - i0; fa = a - int(a); j1 = (j0 + 1) % NA; R = (lR[g, i0, j0] * (1 - fa) + lR[g, i0, j1] * fa) * (1 - ft) + (lR[g, i0 + 1, j0] * (1 - fa) + lR[g, i0 + 1, j1] * fa) * ft
+                    i0 = int(t); j0 = int(a) % NA; ft = t - i0; fa = a - int(a); j1 = (j0 + 1) % NA; R = (lR[ff, g, i0, j0] * (1 - fa) + lR[ff, g, i0, j1] * fa) * (1 - ft) + (lR[ff, g, i0 + 1, j0] * (1 - fa) + lR[ff, g, i0 + 1, j1] * fa) * ft
                     if R <= .02 or rr >= R + gap: continue
                     ox = 0.; oy = 0.                                                                  # outward direction of the cloth, seen along the limb
                     for r in range(3): ox += o[v, g, r] * lx[g, r]; oy += o[v, g, r] * ly[g, r]
@@ -136,7 +181,7 @@ def _sunk(D, X, SP, V, J, W, lb, lp, le, lL, lx, ly, lR, E, rim, lo, hi, mend, o
                 for r in range(3): u = w[r] + SP[b, r] - lp[g, r]; h += u * le[g, r]; x += u * lx[g, r]; y += u * ly[g, r]
                 t = (h / lL[g] - T0) / (T1 - T0) * (NT - 1); rr = np.sqrt(x * x + y * y)
                 if t < 0 or t >= NT - 1 or rr > .16: continue
-                a = np.arctan2(y, x) / (2 * np.pi) * NA; a = a + NA if a < 0 else a; dep[v] = max(dep[v], lR[g, int(t), int(a) % NA] - rr)
+                a = np.arctan2(y, x) / (2 * np.pi) * NA; a = a + NA if a < 0 else a; dep[v] = max(dep[v], lR[f if lR.shape[0] > 1 else 0, g, int(t), int(a) % NA] - rr)
             root[v] = v
         ch = True
         while ch:                                                                                     # what hangs together
@@ -162,7 +207,7 @@ def cover(S, I, P, pose, loop, who, gap=.006, rounds=(2.6, 2.4, 2.2, 2., 1.8, 1.
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), f'cover_{who}.npz'); _D[who] = dict(np.load(p)) if os.path.exists(p) else None
     d = _D[who]
     if d is None: return P
-    sk = S.sk; C, K = len(I), len(I[0])
+    sk = S.sk; C, K = len(I), len(I[0]); lR = shapes(S, d)
     if np.max(on) <= 0 or os.environ.get("NOCOVER"): return P
     num = {b: c * K + k for c, q in enumerate(I) for k, b in enumerate(q)}; mine = np.array([[b in num for b in r] for r in d['J']]) & (d['W'] > 0); use = np.where((d['W'] * mine).sum(1) > .3)[0]; V, N, J, W = d['V'][use], d['N'][use].copy(), d['J'][use], d['W'][use]; n = len(use); JB = np.full((n, 8), -1); ch = np.zeros((n, 8)); N[:, 2] = 0; N = nrm(N)
     for v in range(n):
@@ -171,10 +216,10 @@ def cover(S, I, P, pose, loop, who, gap=.006, rounds=(2.6, 2.4, 2.2, 2., 1.8, 1.
             if W[v, i] <= 0 or b not in num: continue
             u = sk.tail[b] - sk.P[b]; h = np.clip((V[v] - sk.P[b]) @ u / (u @ u), 0, 1); j = num[b]; JB[v, 2 * i] = j; ch[v, 2 * i] = W[v, i] * h
             if j % K: JB[v, 2 * i + 1] = j - 1; ch[v, 2 * i + 1] = W[v, i] * (1 - h)
-    X0 = np.stack([S.X[:, q[0]] for q in I], 1); L = np.array([[np.linalg.norm(sk.tail[b] - sk.P[b]) for b in q] for q in I]); o = np.broadcast_to(np.asarray(on, float), (S.F,)).copy(); mp = np.full(len(d['V']), -1); mp[use] = np.arange(n); E = mp[d['edge']]; E = E[(E >= 0).all(1)]; wt = np.ones((S.F, n)); _sunk(S.D, S.X, sk.P, V, J, W, d['bone'], d['p'], d['e'], d['L'], d['ex'], d['ey'], d['R'], E, d['rim'][use], shallow[0], shallow[1], bool(mend), wt); wt = np.clip(blur(wt, 1.5, loop), 0, 1)
+    X0 = np.stack([S.X[:, q[0]] for q in I], 1); L = np.array([[np.linalg.norm(sk.tail[b] - sk.P[b]) for b in q] for q in I]); o = np.broadcast_to(np.asarray(on, float), (S.F,)).copy(); mp = np.full(len(d['V']), -1); mp[use] = np.arange(n); E = mp[d['edge']]; E = E[(E >= 0).all(1)]; wt = np.ones((S.F, n)); _sunk(S.D, S.X, sk.P, V, J, W, d['bone'], d['p'], d['e'], d['L'], d['ex'], d['ey'], lR, E, d['rim'][use], shallow[0], shallow[1], bool(mend), wt); wt = np.clip(blur(wt, 1.5, loop), 0, 1)
     own = np.array([sk.names[b].endswith('Foot') for b in d['bone']]); first = P.copy(); T = np.zeros_like(P); on = o[:, None, None, None]
     for s in rounds:                                                                              # the lift is one smooth curve over time (T); every round adds what is still missing
-        Q = P.copy(); _lay(Q, X0, S.D, S.X, sk.P, V, N, J, W, ch, JB, d['bone'], d['p'], d['e'], d['L'], d['ex'], d['ey'], d['R'], gap, floor, its, (o > 0) * 1., .02, wt, own); dl = Q - P
+        Q = P.copy(); _lay(Q, X0, S.D, S.X, sk.P, V, N, J, W, ch, JB, d['bone'], d['p'], d['e'], d['L'], d['ex'], d['ey'], lR, gap, floor, its, (o > 0) * 1., .02, wt, own); dl = Q - P
         if np.abs(dl).max() < 5e-4: break
         T = blur(T + 1.35 * dl, s, loop) * on; a = np.linalg.norm(T, axis=-1, keepdims=True); T = T * np.minimum(1, (cap if not mend else 1.8 * cap) / (a + 1e-9)); P = first + T; q = X0.copy()
         for j in range(K): u = P[:, :, j] - (X0 if j == 0 else o_); o_ = P[:, :, j].copy(); q = q + u * (L[:, j] / np.linalg.norm(u, axis=-1))[..., None]; P[:, :, j] = q
@@ -330,5 +375,6 @@ def ward(S, who, P, r, h=6, reach=.17, cap=.16, loop=False):
 
 
 if __name__ == '__main__':
-    A = dict(rovan=(('panels',), dict(Left=('trouser', 'boot_L'), Right=('trouser', 'boot_R')), [(('sleeve',), 'LeftLowerArm', 'LeftHand')] + [(('coat', 'torso', 'tank', 'sash'), a, b) for a, b in (('Hips', 'Spine'), ('Spine', 'Chest'), ('Chest', 'UpperChest'), ('UpperChest', 'Neck'))]))
+    A = dict(rovan=(('panels',), dict(Left=('trouser', 'boot_L'), Right=('trouser', 'boot_R')), [(('sleeve',), 'LeftLowerArm', 'LeftHand')] + [(('coat', 'torso', 'tank', 'sash'), a, b) for a, b in (('Hips', 'Spine'), ('Spine', 'Chest'), ('Chest', 'UpperChest'), ('UpperChest', 'Neck'))]),
+             apo=(('panels',), dict(Left=('trouser', 'boot_L'), Right=('trouser', 'boot_R')), None, True))
     prepare(sys.argv[1], *A[sys.argv[1]])

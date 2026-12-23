@@ -74,14 +74,17 @@ def relink(S, was, ends, floor=.018):
     S.log_chain[fr] = X; return S
 
 
+RAMP = 1.5
+
+
 def tuck(S, ends, mend=False, lay=1., n=22, m=34):
     """near its bent ends the coat is laid upon the legs once more; the first and the last frame stay"""
     u = np.arange(S.F); on = np.zeros(S.F)
     for q, e in zip(ends, (0, S.F - 1)):
         if q: on = np.maximum(on, 1 - smooth(n, m, abs(u - e)))
     on = on * lay
-    if ends[0]: on = on * smooth(0, 4, u)
-    if ends[1]: on = on * smooth(0, 4, S.F - 1 - u)
+    if ends[0]: on = on * smooth(0, RAMP, u)
+    if ends[1]: on = on * smooth(0, RAMP, S.F - 1 - u)
     for i, p in enumerate(G.PANEL): cover.again(S, SK, [[R.COAT[i][j].format(k + 1) for k in range(p['K'])] for j in range(len(p['ch']))], 'rovan', on, mend=mend)
     return S
 
@@ -117,7 +120,7 @@ def followers(S, c, loop):
     F = S.F; w, en = air(S, c, loop)
     S.coat = []
     for i, p in enumerate(G.PANEL):
-        n = len(p['ch']); K = p['K']; ch = [[R.COAT[i][j].format(k + 1) for k in range(K)] for j in range(n)]; ou = [v3(np.sin(np.radians(a)), -np.cos(np.radians(a)), 0) for a in p['ch']]; S.coat += [skin_of(S, ch, ou, cloth(S, ch, ou, k=(40., 14., 6., 3.)[:K], c=(5., 2.4, 1.4, 1.)[:K], drag=(1.5, 1.8, 2.1, 2.4)[:K], loop=loop, wind=w, caps=LEGCAPS + (FOOTCAPS if c.get('kneel') else []), inner=(.015, .035, .06, .09)[:K], soft=.7, **{'hang': .55, 'push': .02, 'its': 8, 'limit': (100., 50., 34., 30.), 'floor': .02, **c.get('coat', {}), **c.get('drape', {})}, fps=FPS, bend=(60., 45., 35., 30.)[:K], fat=.014, align=1., clear=(.045, .9), ends=en, over=dict(who='rovan', mend=c.get('mend', False), on=c.get('lay', 1.))))]
+        n = len(p['ch']); K = p['K']; ch = [[R.COAT[i][j].format(k + 1) for k in range(K)] for j in range(n)]; ou = [v3(np.sin(np.radians(a)), -np.cos(np.radians(a)), 0) for a in p['ch']]; S.coat += [skin_of(S, ch, ou, cloth(S, ch, ou, k=(40., 14., 6., 3.)[:K], c=(5., 2.4, 1.4, 1.)[:K], drag=(1.5, 1.8, 2.1, 2.4)[:K], loop=loop, wind=w, caps=LEGCAPS + (FOOTCAPS if c.get('kneel') else []), inner=(.015, .035, .06, .09)[:K], soft=.7, **{'hang': .55, 'push': .02, 'its': 8, 'limit': (100., 50., 34., 30.), 'floor': .02, **{k: v for k, v in c.get('coat', {}).items() if k != 'shallow'}, **c.get('drape', {})}, fps=FPS, bend=(60., 45., 35., 30.)[:K], fat=.014, align=1., clear=(.045, .9), ends=en, over=dict(who='rovan', mend=c.get('mend', False), on=c.get('lay', 1.), shallow=c.get('coat', {}).get('shallow', (.022, .045)))))]
     S.coat = np.concatenate(S.coat, 1)
     for j in (0, 1): cloth(S, [[f'Sash{"AB"[j]}_{k + 1}' for k in range(R.NS[j])]], [nrm(v3(-.75, -.65, 0))], k=(24., 6., 3.), c=(3.4, 2., 1.4), drag=(2., 2.6, 3.), loop=loop, wind=w, caps=[(a, b, d, e + .022, f + .02, 1) for a, b, d, e, f in LEGCAPS], sheet=False, floor=.02, inner=(.02, .04, .06), hang=.6, push=.012, soft=.6, fps=FPS, bend=(60., 40., 35.), limit=(80., 40., 36.))
 
@@ -222,7 +225,7 @@ C_END = (.78, 1.42, 2.10, 3.12, 5.0)                                            
 def combo():
     """1 diagonal from the right shoulder to the left hip, 2 back across, 3 up from the ground, 4 a full turn with the scythe at arm's length, 5 down from above into the ground, then home to the shoulder.
     both fists stay near the end of the shaft, so the weight of the blade pulls the scythe outwards; wx is the way of the right fist in the space of the chest"""
-    T = C_END[-1]; t = ts(T); c = Ctl(fit=1, slide=.8, fist=1); c['chain'] = keys(t, [(0, 1.22), (.10, 1.18), (.32, .58), (1.42, .58), (1.62, .86), (1.90, .86), (2.10, .58), (4.26, .58), (4.62, 1.15), (T, 1.22)])
+    T = C_END[-1]; t = ts(T); c = Ctl(fit=1, slide=.8, fist=1); c['chain'] = keys(t, [(0, 1.22), (.10, 1.18), (.32, .58), (1.42, .58), (1.62, .86), (1.90, .86), (2.10, .58), (4.30, .58), (4.60, .80), (4.84, 1.12), (T, 1.22)])
     H, P, SP, LK = tuple(HROT0), tuple(HIP0), tuple(SP0), tuple(LOOK0)
     c.update(tr(t, pos=[(0, P), (.14, (-.045, .070, -.090)), (.27, (-.060, .100, -.130)), (.34, (-.02, .03, -.170)), (.42, (.035, -.090, -.215)), (.54, (.050, -.120, -.225)), (.78, (.040, -.090, -.200)),
                         (.92, (.050, -.050, -.190)), (1.04, (.0, -.030, -.195)), (1.16, (-.050, .015, -.190)), (1.42, (-.060, .045, -.200)),
@@ -651,7 +654,7 @@ WAY = {1: [(.17, (.02, -.36, 1.24), frame_((.52, .56, .64), (.42, .30, -.85))), 
 def recover(n):
     """after strike n: the scythe goes home to the shoulder, the feet step back into the stance"""
     t0, a, _ = combo(); i = int(round(C_END[n - 1] * FPS)); T = REC; t = ts(T); u = np.clip(t / T, 0, 1); q_ = {1: .06, 2: .045, 3: .012, 4: .06}[n]; t = np.minimum(t - q_ * (1 - np.exp(-t / q_)) + q_ * u * u * (3 - 2 * u), T); t[-1] = T; Y = 360. if n == 4 else 0.; g = lambda v: v[i]; q = lambda k, d, sc=1.: keys(t, [(0, g(a[k])), (T - .06, d), (T, d)]); f = a['feet']; hy = HROT0 + v3(0, Y, 0)
-    c = Ctl(fit=1, chain=keys(t, [(0, .58), (.10, .60), (.45, 1.22), (T, 1.22)]), wc=1., dig=.03, gaze=1., slide=.8, fist=1); c['pos'] = keys(t, [(0, g(a['pos'])), (.30, .35 * g(a['pos']) + .65 * HIP0 + v3(0, 0, -.015)), (T - .06, HIP0), (T, HIP0)]); c['hips'] = q('hips', hy); c['spine'] = keys(t, [(0, g(a['spine'])), (.28, .30 * g(a['spine']) + .70 * SP0 + v3(2, 0, -2)), (T - .06, SP0), (T, SP0)]); c['look'] = q('look', LOOK0)
+    c = Ctl(fit=1, chain=keys(t, [(0, .58), (.12, .62), (.28, .92), (.50, 1.20), (T, 1.22)]), wc=1., dig=.03, gaze=1., slide=.8, fist=1); c['pos'] = keys(t, [(0, g(a['pos'])), (.30, .35 * g(a['pos']) + .65 * HIP0 + v3(0, 0, -.015)), (T - .06, HIP0), (T, HIP0)]); c['hips'] = q('hips', hy); c['spine'] = keys(t, [(0, g(a['spine'])), (.28, .30 * g(a['spine']) + .70 * SP0 + v3(2, 0, -2)), (T - .06, SP0), (T, SP0)]); c['look'] = q('look', LOOK0)
     wp(t, c, [(0, tuple(g(a['wx'])), g(a['wr']))] + WAY[n] + [(.50, (-.165, -.27, 1.42), None), (T, (-.165, -.27, 1.42), None)], [(0, 0), (.24, 0), (.52, 1), (T, 1)]); c['wr'] = wkeys(t, [(0, g(a['wr']))] + [(k[0], k[2]) for k in WAY[n]] + [(.50, RI0), (T, RI0)]); zR, zL, gL = g(a['right']['z']), g(a['left']['z']), float(g(a['left']['grip'])); c['right'] = rh(t, [(0, zR), (.06, zR), (.42, CARRY_H), (T, CARRY_H)]); c['left'] = dict(lh(t, [(0, (.22, -.34, 1.18), (-.2, -.7, -.5), None, REL), (.16, (.24, -.32, 1.16), (-.1, -.7, -.6), None, REL), (.42, (.31, -.09, 1.01)), (T - .04,), (T,)]), grip=keys(t, [(0, gL), (.05, gL * gL), (.36 if gL > .99 else .12, 0), (T, 0)]), z=zL)
     at = lambda sd: (f[sd]['at'][i] * (1, 1, 0), float(f[sd]['yaw'][i])); ft = Feet(PN, t, {sd: at(sd) for sd in ('Left', 'Right')})
     for sd, a_, y_, (x0, x1) in (('Left', ST_L, YL + Y, (.08, .24) if n != 1 else (.24, .40)), ('Right', ST_R, YR + Y, (.27, .43) if n != 1 else (.06, .22))): p0 = float(f[sd]['pitch'][i]); ft.tr[sd]['p'] = [(0., p0)]; ft.heel(sd, (max(x0 - .08, .02), p0)); ft.step(sd, x0, x1, ankle=a_, yaw=y_, lift=.045, off=max(18., p0), land=-4 if sd == 'Left' else 5)
@@ -691,6 +694,8 @@ def hang(c, P, name, i=0):
 # how hard the legs push the coat, found clip by clip with pushfit.py (how much of the cloth ends up in the legs, how evenly it moves)
 BEND = (130., 60., 40., 34.)                                                                           # for knees raised high
 COATSET = {**{k: dict(push=.03) for k in ('Run', 'Jump_Start', 'Dash_Forward', 'Block_End', 'Ritual_Activate')}, 'Land': dict(limit=BEND), 'Death': dict(floor=.045), 'Dash_Left': dict(push=.03, limit=BEND), 'Dash_Right': dict(push=.03, limit=(130., 80., 60., 50.)), **{k: dict(push=.04) for k in ('Dash_Back', 'Combo_4_Recover', 'Scythe_Spin_End', 'Circle_Attack')}, **{k: dict(push=.03, its=6) for k in ('Hit', 'Hit_Heavy', 'Combo_Full', 'Combo_2_Recover', 'Scythe_Throw', 'Ritual_Tech_2', 'Ritual_End')}}
+COATSET.update({'Combo_Full': dict(push=.045, its=10), 'Ritual_Activate': dict(push=.06, its=10), 'Dash_Forward': dict(push=.045, its=10), **{k: dict(push=.03, its=10) for k in ('Dash_Back', 'Combo_3_Recover', 'Combo_4_Recover', 'Ritual_Tech_1', 'Jump_Start')}})
+COATSET.update(__import__('json').loads(__import__('os').environ.get('COATSET', '{}')))
 
 
 ASIDE = dict(Combo_Full=2, Combo_1_Recover=2)                                                      # the scythe itself passes close to the raised thigh
