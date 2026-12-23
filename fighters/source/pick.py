@@ -1,0 +1,7 @@
+"""what is under a pixel. usage: pick.py who clip frame ex,ey,ez tx,ty,tz fov H px,py [px,py ...]"""
+import sys, importlib, numpy as np, rast
+who, clip, fr = sys.argv[1], sys.argv[2], int(sys.argv[3]); E, T_ = (np.array([float(x) for x in a.split(',')]) for a in sys.argv[4:6]); fov, H = float(sys.argv[6]), int(sys.argv[7])
+an = importlib.import_module(who + '_anim'); am = importlib.import_module(who + '_asm'); M = am.assemble(); d = np.load(f'out/{who}/rig.npz'); S = an.bake(clip)['S']; J, W = d['J'], d['W']; V, N_, G_ = np.empty_like(M['V']), np.empty_like(M['N']), np.empty_like(M['TG']); rast.skin(M['V'], M['N'], M['TG'], J, W, S.skin()[fr], V, N_, G_); V = V.astype(float); T = M['T']; f = T_ - E; f /= np.linalg.norm(f); r = np.cross(f, (0, 0, 1)); r /= np.linalg.norm(r); u = np.cross(r, f); k = np.tan(np.radians(fov / 2)); A = V[T[:, 0]]; e1, e2 = V[T[:, 1]] - A, V[T[:, 2]] - A
+for a in sys.argv[8:]:
+    x, y = (float(q) for q in a.split(',')); D = f + r * (x / H * 2 - 1) * k - u * (y / H * 2 - 1) * k; h = np.cross(D, e2); q = (e1 * h).sum(1); g = 1 / np.where(np.abs(q) > 1e-14, q, 1); s = E - A; uu = g * (s * h).sum(1); c = np.cross(s, e1); v = g * (c @ D); t = g * (e2 * c).sum(1); m = np.where((uu >= 0) & (v >= 0) & (uu + v <= 1) & (t > 0) & (np.abs(q) > 1e-14))[0]; m = m[np.argsort(t[m])][:4]
+    print(a, [(str(M['label'][T[i, 0]]), 'back' if (np.cross(e1[i], e2[i]) @ D) > 0 else 'front', round(float(t[i]), 4), M['V'][T[i]].mean(0).round(3).tolist(), M['UV'][T[i]].mean(0).round(4).tolist()) for i in m])

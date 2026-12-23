@@ -143,11 +143,17 @@ def shade(W, H, zb, tid, b0, b1, T, V, N, TG, UV, mat, mp, tex, toff, tdim, cam,
                 k0 = (n1 * t2 - n2 * t1) * sg; k1 = (n2 * t0 - n0 * t2) * sg; k2 = (n0 * t1 - n1 * t0) * sg
                 n0, n1, n2 = a0 * t0 + a1 * k0 + a2 * n0, a0 * t1 + a1 * k1 + a2 * n1, a0 * t2 + a1 * k2 + a2 * n2
                 l = 1 / (math.sqrt(n0 * n0 + n1 * n1 + n2 * n2) + 1e-12); n0 *= l; n1 *= l; n2 *= l
-            if g0 * dx + g1 * dy + g2 * dz > 0: n0 = -n0; n1 = -n1; n2 = -n2; g0 = -g0; g1 = -g1; g2 = -g2
+            sd = 1.0
+            if g0 * dx + g1 * dy + g2 * dz > 0: n0 = -n0; n1 = -n1; n2 = -n2; g0 = -g0; g1 = -g1; g2 = -g2; sd = -1.0
             nl = n0 * key[0] + n1 * key[1] + n2 * key[2]; gl = g0 * key[0] + g1 * key[1] + g2 * key[2]
             sh = 0.0
-            if gl > 0:
-                bias = txl * (2.4 + 7 * (1 - gl)); P[0] += g0 * bias; P[1] += g1 * bias; P[2] += g2 * bias; sh = shadow(P, sm, key, sR, res, gl)
+            if nl > 0 and gl > -.30:                                                          # the shadow is looked up from the rounded surface the normals describe, not from the flat triangle, so no facets show where light turns into shade
+                d0_ = 0.0; e0 = 0.0; e1 = 0.0; e2 = 0.0
+                for q in range(3):
+                    v_ = a if q == 0 else (b_ if q == 1 else c); w_u = u0 if q == 0 else (u1 if q == 1 else u2); d0_ = sd * ((P[0] - V[v_, 0]) * N[v_, 0] + (P[1] - V[v_, 1]) * N[v_, 1] + (P[2] - V[v_, 2]) * N[v_, 2])
+                    if d0_ < 0: d0_ *= w_u * sd; e0 -= d0_ * N[v_, 0]; e1 -= d0_ * N[v_, 1]; e2 -= d0_ * N[v_, 2]
+                P[0] += e0; P[1] += e1; P[2] += e2
+                bias = txl * (2.4 + 7 * (1 - (gl if gl > 0 else 0.0))); P[0] += g0 * bias; P[1] += g1 * bias; P[2] += g2 * bias; sh = shadow(P, sm, key, sR, res, gl)
             if toon > 0:
                 x_ = nl * sh if nl > 0 else 0.0
                 k = (x_ - .10) / .05; k = 0.0 if k < 0 else (1.0 if k > 1 else k)

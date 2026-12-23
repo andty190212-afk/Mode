@@ -58,11 +58,42 @@ def calm(a, f, sig, loop):
 
 # ---------------------------------------------------------------- a rope of rigid links between two moving points
 @njit(cache=True, fastmath=True)
-def _rope(A, B, L, n, seg, X, loop, reps, sub, its, g, damp, floor, rad, CA, CB, ra, rb, dt):
-    F = A.shape[0]; x = X[0].copy(); v = np.zeros((n + 1, 3)); xn = x.copy(); a = np.zeros(3); b = np.zeros(3); d = np.zeros(3); M = CA.shape[1]
+def _newton(x, a, M, rest, seg, floor, its):
+    """brings the links 0..M of one chain to their true length: joint 0 and the sleeve a stay, all links are solved together"""
+    K = x.shape[0]; n = np.zeros((K, 3)); c = np.zeros(K); di = np.zeros(K); up = np.zeros(K); la = np.zeros(K); d = np.zeros(3)
+    if M < 1: return
+    for it in range(its):
+        for j in range(M + 1):
+            z = 0.0
+            for i in range(3): d[i] = (x[j + 1, i] if j < M else a[i]) - x[j, i]; z += d[i] * d[i]
+            z = np.sqrt(z) + 1e-9; c[j] = z - (seg if j < M else rest)
+            for i in range(3): n[j, i] = d[i] / z
+        for j in range(M + 1): di[j] = (0.0 if j == 0 else 1.0) + (1.0 if j < M else 0.0) + 2e-3; up[j] = 0.0 if j == M else -(n[j, 0] * n[j + 1, 0] + n[j, 1] * n[j + 1, 1] + n[j, 2] * n[j + 1, 2])
+        for j in range(1, M + 1): w = up[j - 1] / di[j - 1]; di[j] -= w * up[j - 1]; c[j] -= w * c[j - 1]
+        la[M] = c[M] / di[M]
+        for j in range(M - 1, -1, -1): la[j] = (c[j] - up[j] * la[j + 1]) / di[j]
+        for j in range(1, M + 1):
+            z = 0.0
+            for i in range(3): d[i] = la[j] * n[j, i] - la[j - 1] * n[j - 1, i]; z += d[i] * d[i]
+            z = min(1.0, .06 / (np.sqrt(z) + 1e-9))                                                         # no wild steps while the chain is almost straight
+            for i in range(3): x[j, i] += d[i] * z
+            x[j, 2] = max(x[j, 2], min(floor, a[2]))
+
+
+@njit(cache=True, fastmath=True)
+def _exact(X, A, m, rest, seg, floor, its):
+    for f in range(X.shape[0]): _newton(X[f], A[f], m[f], rest[f], seg, floor, its)
+
+
+@njit(cache=True, fastmath=True)
+def _rope(A, B, L, n, seg, X, loop, reps, sub, its, g, damp, floor, rad, CA, CB, ra, rb, dt, TR, fs, V0, TG, be, Y, rub):
+    F = A.shape[0]; x = X[fs].copy(); v = V0.copy(); xn = x.copy(); a = np.zeros(3); b = np.zeros(3); d = np.zeros(3); M = CA.shape[1]; e1 = np.zeros(3); e2 = np.zeros(3); w_ = np.zeros(3); nn = np.zeros(3); hit = np.zeros((n + 1, 3))
     for rep in range(reps):
         for f0 in range(F):
-            f = f0 if (loop or rep == reps - 1) else 0; X[f0] = x; f1 = (f + 1) % F if loop else (min(f + 1, F - 1) if rep == reps - 1 else 0)
+            if f0 < fs: X[f0] = x; continue
+            f = f0 if (loop or rep == reps - 1) else 0; X[f0] = x
+            if rep == reps - 2: Y[f0] = x
+            f1 = (f + 1) % F if loop else (min(f + 1, F - 1) if rep == reps - 1 else 0)
             for s in range(sub):
                 h = (s + 1) / sub; l = L[f] * (1 - h) + L[f1] * h; dd = 0.0
                 for i in range(3): a[i] = A[f, i] * (1 - h) + A[f1, i] * h; b[i] = B[f, i] * (1 - h) + B[f1, i] * h; dd += (a[i] - b[i]) ** 2
@@ -72,6 +103,10 @@ def _rope(A, B, L, n, seg, X, loop, reps, sub, its, g, damp, floor, rad, CA, CB,
                     if j > m:
                         for i in range(3): xn[j, i] = a[i]
                 for i in range(3): xn[0, i] = b[i]
+                if be[f1] > 0:                                                                       # towards the pose the next clip begins with: led, not thrown
+                    for j in range(1, m + 1):
+                        for i in range(3): p = (TG[f1, j, i] - xn[j, i]) * be[f1]; xn[j, i] += p; x[j, i] += p; v[j, i] *= 1 - be[f1]
+                hit[:] = 0.0
                 for it in range(its):
                     for w in range(2):
                         for q in range(m + 1):
@@ -79,7 +114,6 @@ def _rope(A, B, L, n, seg, X, loop, reps, sub, its, g, damp, floor, rad, CA, CB,
                             last = j == m; r = l - m * seg if last else seg; z = 0.0
                             for i in range(3): d[i] = (a[i] if last else xn[j + 1, i]) - xn[j, i]; z += d[i] * d[i]
                             z = np.sqrt(z) + 1e-12
-                            if last and z <= r: continue
                             e = (z - r) / z; wa = 0.0 if j == 0 else 1.0; wb = 0.0 if last else 1.0; t = wa + wb
                             if t == 0: continue
                             for i in range(3):
@@ -101,18 +135,70 @@ def _rope(A, B, L, n, seg, X, loop, reps, sub, its, g, damp, floor, rad, CA, CB,
                             if z < r * r:
                                 z = np.sqrt(z) + 1e-9
                                 for i in range(3): xn[j, i] += d[i] / z * min(r - z, .012)
+                        if TR.shape[1] and it % 3 == 1:                                                     # the cloth: a link that got behind it is brought out again
+                            for c in range(TR.shape[1]):
+                                z = 0.0
+                                for i in range(3):
+                                    p = TR[f, c, 0, i] * (1 - h) + TR[f1, c, 0, i] * h; e1[i] = TR[f, c, 1, i] * (1 - h) + TR[f1, c, 1, i] * h - p; e2[i] = TR[f, c, 2, i] * (1 - h) + TR[f1, c, 2, i] * h - p; w_[i] = xn[j, i] - p; z += w_[i] * w_[i]
+                                if z > .16: continue
+                                nn[0] = e1[1] * e2[2] - e1[2] * e2[1]; nn[1] = e1[2] * e2[0] - e1[0] * e2[2]; nn[2] = e1[0] * e2[1] - e1[1] * e2[0]; z = nn[0] ** 2 + nn[1] ** 2 + nn[2] ** 2 + 1e-14; r = np.sqrt(z); u = (w_[0] * nn[0] + w_[1] * nn[1] + w_[2] * nn[2]) / r
+                                if u > rad or u < -.11: continue
+                                ap = ((w_[1] * e2[2] - w_[2] * e2[1]) * nn[0] + (w_[2] * e2[0] - w_[0] * e2[2]) * nn[1] + (w_[0] * e2[1] - w_[1] * e2[0]) * nn[2]) / z; ab = ((e1[1] * w_[2] - e1[2] * w_[1]) * nn[0] + (e1[2] * w_[0] - e1[0] * w_[2]) * nn[1] + (e1[0] * w_[1] - e1[1] * w_[0]) * nn[2]) / z
+                                if ap < -.02 or ab < -.02 or ap + ab > 1.02: continue
+                                for i in range(3): p = nn[i] / r * min(rad - u, .012); xn[j, i] += p; x[j, i] += p; hit[j, i] = nn[i] / r            # moved, not thrown: the push gives the link no speed
                         if xn[j, 2] < floor: xn[j, 2] = floor
+                _newton(xn, a, m, l - m * seg, seg, floor, 3)                                               # no link gives way, however hard the pull
                 for j in range(n + 1):
                     for i in range(3): v[j, i] = min(25., max(-25., (xn[j, i] - x[j, i]) / dt)) * damp; x[j, i] = xn[j, i]
+                if rub > 0:                                                                          # links rub on their neighbours: the chain swings and falls freely but does not rattle
+                    for i in range(3):
+                        z = v[0, i]
+                        for j in range(1, m + 1): r = v[j, i]; u = v[j + 1, i] if j < m else r; v[j, i] = r + (.5 * (z + u) - r) * rub; z = r
+                for j in range(n + 1):
                     if j <= m and x[j, 2] <= floor + 1e-4: v[j, 0] *= .9; v[j, 1] *= .9
+                    z = v[j, 0] * hit[j, 0] + v[j, 1] * hit[j, 1] + v[j, 2] * hit[j, 2]                       # a link on the cloth does not bounce and rubs a little
+                    if hit[j, 0] ** 2 + hit[j, 1] ** 2 + hit[j, 2] ** 2 > .5:
+                        for i in range(3): v[j, i] = (v[j, i] - z * hit[j, i]) * .97 + max(z, 0.0) * hit[j, i] * .5
 
 
-def rope(A, B, L, n, seg, loop=False, floor=.018, g=9.8, damp=.996, caps=(), rad=.02, its=14):
-    """joints (F, n + 1, 3) from the far end B (0) to the sleeve A, and how much rope is out"""
+def exact(X, A, L, seg, floor=.018, its=24):
+    """joints as they come out of the rope, every link with its true length: joint 0 stays, the last link ends in A"""
+    X = np.ascontiguousarray(X, float).copy(); L = np.minimum(np.asarray(L, float), (X.shape[1] - 1) * seg * .9999); m = (L / seg).astype(int); _exact(X, np.ascontiguousarray(A, float), m, L - m * seg, seg, floor, its); return X
+
+
+def rope(A, B, L, n, seg, loop=False, floor=.018, g=9.8, damp=.996, caps=(), rad=.02, its=14, tri=None, begin=None, end=None, lead=.6, rub=0.):
+    """joints (F, n + 1, 3) from the far end B (0) to the sleeve A, and how much rope is out. begin: (joints one frame earlier, joints, frame) it starts from; end: joints it comes to rest in, led there over the last `lead` seconds"""
     F = len(A); L = np.broadcast_to(np.asarray(L, float), (F,)).copy(); d = np.linalg.norm(A - B, axis=1); L = np.minimum(np.maximum(L, d * 1.004), n * seg * .9999); X = np.empty((F, n + 1, 3)); s = np.minimum(np.arange(n + 1) * seg, L[0]) / L[0]; sag = np.sqrt(max(L[0] ** 2 - d[0] ** 2, 0)) * .42; X[0] = B[0] + (A[0] - B[0]) * s[:, None]; X[0, :, 2] -= sag * 4 * s * (1 - s); X[0, :, 2] = np.maximum(X[0, :, 2], floor)
     ca = np.empty((F, len(caps), 3)); cb = np.empty((F, len(caps), 3))
     for i, c in enumerate(caps): ca[:, i], cb[:, i] = c[0], c[1]
-    sub = round(300 / FPS); _rope(A.copy(), B.copy(), L, n, seg, X, loop, max(4, int(np.ceil(6 * FPS / F))) if loop else max(2, int(np.ceil(2 * FPS / F)) + 1), sub, its, g, damp, floor, rad, ca, cb, np.array([c[2] for c in caps], float), np.array([c[3] for c in caps], float), 1 / FPS / sub); return X, L
+    Y = np.zeros_like(X); sub = round(300 / FPS); fs, V0, TG, be = 0, np.zeros((n + 1, 3)), np.zeros((F, n + 1, 3)), np.zeros(F); reps = max(4, int(np.ceil(6 * FPS / F))) if loop else max(2, int(np.ceil(2 * FPS / F)) + 1)
+    if begin is not None and not loop: fs = begin[2]; X[fs] = begin[1]; V0 = np.clip((begin[1] - begin[0]) * FPS, -12, 12); reps = 1
+    if end is not None and not loop:
+        q = np.minimum(np.arange(n + 1) * seg / max(L[-1], 1e-6), 1)[None, :, None]; TG = end[None] + (B[:, None] - end[0]) * (1 - q) + (A[:, None] - end[-1]) * q; t = (np.arange(F) - F + 1) / FPS; w = min(lead, (F - 1 - fs) / FPS); u = np.clip((t + w) / (w - min(.05, .2 * w)), 0, 1); be = .08 * (.55 / max(w, .15)) ** .5 * (u * u * (3 - 2 * u)) ** 2
+    _rope(A.copy(), B.copy(), L, n, seg, X, loop, reps, sub, its, g, damp, floor, rad, ca, cb, np.array([c[2] for c in caps], float), np.array([c[3] for c in caps], float), 1 / FPS / sub, np.zeros((F, 0, 3, 3)) if tri is None else np.ascontiguousarray(tri, float), fs, np.ascontiguousarray(V0, float), np.ascontiguousarray(TG, float), be, Y, float(rub))
+    if loop: w = min(24, F // 2); q = np.clip((np.arange(F) - F + w) / w, 0, 1); q = (q * q * (3 - 2 * q))[:, None, None]; X = X * (1 - q) + Y * q                  # no round is quite like the one before: the end leads back into the beginning
+    return X, L
+
+
+def calm_links(X, A, B, L, seg, sig, loop):
+    """smooths a chain in time without making it shorter: the directions of the links are blurred, not the places of the joints"""
+    F, K = X.shape[:2]; L = np.minimum(np.asarray(L, float), (K - 1) * seg * .9999); m = (L / seg).astype(int); j = np.arange(K); f = np.arange(F); nx = np.concatenate([X[:, 1:], A[:, None]], 1); nx[f, m] = A; d = nx - X; last = X[f, m]; lm = np.where(np.linalg.norm(A - last, axis=1) > .02, m, np.maximum(m - 1, 0))
+    d = nrm(d); d = np.where(j[None, :, None] > lm[:, None, None], d[f, lm][:, None], d); d = nrm(blur(d, sig, loop)); Y = np.empty_like(X); Y[:, 0] = B
+    for k in range(1, K): Y[:, k] = Y[:, k - 1] + d[:, k - 1] * seg
+    e = A - (Y[f, m] + d[f, m] * (L - m * seg)[:, None]); Y = Y + e[:, None] * (np.minimum(j[None] * seg, L[:, None]) / L[:, None])[..., None]; Y = np.where((j[None] > m[:, None])[..., None], A[:, None], Y); Y[:, 0] = B; return exact(Y, A, L, seg)
+
+
+def gentle(R, loop=False, lim=15., hold=None):
+    """spreads sudden turns (more than lim degrees from frame to frame) over a few frames, calm stretches stay as they are. hold: share 0..1 of each frame that must not change"""
+    F = len(R); fr = np.arange(F)
+    if loop: return gentle(np.concatenate([R] * 3), False, lim, None if hold is None else np.tile(hold, 3))[F:2 * F]
+    free = np.ones(F); h = np.where(np.asarray(hold) > .5)[0] if hold is not None else []
+    if len(h): free = smooth(0, 4, np.abs(fr[:, None] - h[None]).min(1))
+    for sig in (1.6, 2.2, 2.8, 3.4):
+        a = np.degrees(np.linalg.norm(rlog(T_(R[:-1]) @ R[1:]), axis=1)); i = np.where((a > lim) & (np.maximum(free[:-1], free[1:]) > .02))[0]
+        if not len(i): break
+        d = np.abs(fr[:, None] - i[None] - .5).min(1); k = np.exp(-(np.maximum(d - 1.5, 0) / (1.5 * sig)) ** 2) * free; R = between_rot(R, q2m(blur(m2q(R), sig)), k)
+    return R
 
 
 # ---------------------------------------------------------------- the person
@@ -155,7 +241,7 @@ class Person:
     # ------------------------------------------------------------ torso and head
     def body(s, S, c):
         F = S.F; g = lambda k: np.broadcast_to(np.zeros(3) if c.get(k) is None else np.asarray(c[k], float), (F, 3)); S.turn('Root'); S.turn('Hips', pyr(g('hips')), move=g('pos')); tw = g('spine'); S.turn('Spine', pyr(tw * .30 + g('low'))); S.turn('Chest', pyr(tw * .36)); S.turn('UpperChest', pyr(tw * .34 + g('chest')))
-        U = S.D[:, s.ix['UpperChest']]; H = pyr(g('look')); w = np.broadcast_to(c.get('gaze', 1.), (F,)); r = rlog(T_(U) @ H); a = np.linalg.norm(r, axis=1); lim = np.radians(78); r = r * (lim * np.tanh(a / lim) / (a + 1e-9) * w)[:, None]; R = rexp(r) @ pyr(g('head')); n = partial(R, .42); S.turn('Neck', n); S.turn('Head', T_(n) @ R)
+        U = S.D[:, s.ix['UpperChest']]; H = pyr(g('look')); w = np.broadcast_to(c.get('gaze', 1.), (F,)); r = rlog(T_(U) @ H); a = np.linalg.norm(r, axis=1); lim = np.radians(78); q = np.clip((np.radians(176) - a) / np.radians(62), 0, 1); r = r * (lim * np.tanh(a / lim) / (a + 1e-9) * w * q * q * (3 - 2 * q))[:, None]; R = rexp(r) @ pyr(g('head')); n = partial(R, .42); S.turn('Neck', n); S.turn('Head', T_(n) @ R)
         if 'LeftEye' in s.ix:
             for sd, m in SIDES: S.turn(sd + 'Eye', pyr(np.clip(g('eyes'), -22, 22)))
 
@@ -183,7 +269,66 @@ class Person:
         if sig: f0 = calm(a, f0, sig, s.loop); h = blur(h, sig, s.loop); f = f0 * np.cos(h)[:, None] + a * np.sin(h)[:, None]
         f = mv(rot(a, np.radians(roll) * m), f); p = nrm(np.cross(f, a) * m); return c_ - f * gx - p * gz, basis(f, p) @ basis(v3(m, 0, 0), v3(0, 0, -1)).T
 
-    def arm_to(s, S, sd, W, R, pole): m = 1 if sd == 'Left' else -1; s.log[sd + 'Arm'] = S.ik(sd + 'UpperArm', sd + 'LowerArm', sd + 'Hand', W, pole, v3(0, 0, -m), soft=.97, end=R, twist=.55)
+    shaft = None; TURN = (-72., 84.); BEND = 44.                                                                  # how far a forearm turns with ease (0 = the thumb in line with the crook of the elbow, + = palm up) and how far a wrist bends
+
+    def forearm(s, S, sd, W, pole):
+        """elbow, direction and rotation of the forearm before it takes its share of the turn of the hand; W and pole may have further axes before the frames"""
+        m = 1 if sd == 'Left' else -1; sh = S.frame(sd + 'UpperArm')[1]; u1 = s.P(sd + 'LowerArm') - s.P(sd + 'UpperArm'); u2 = s.P(sd + 'Hand') - s.P(sd + 'LowerArm'); l1, l2 = np.linalg.norm(u1), np.linalg.norm(u2); mx = l1 + l2; k = .97 * mx; d = W - sh; L = np.maximum(np.linalg.norm(d, axis=-1), 1e-6); dn = d / L[..., None]; Lc = np.where(L > k, k + (mx * .9995 - k) * (1 - np.exp(-(np.maximum(L, k) - k) / (mx * .9995 - k))), L); Lc = np.maximum(Lc, abs(l1 - l2) * 1.02 + 1e-4)
+        q = nrm(pole - dn * (pole * dn).sum(-1)[..., None]); ca = np.clip((l1 * l1 + Lc * Lc - l2 * l2) / (2 * l1 * Lc), -1, 1); d1 = dn * ca[..., None] + q * np.sqrt(1 - ca * ca)[..., None]; el = sh + d1 * l1; tip = sh + dn * Lc[..., None]; d2 = nrm(tip - el); n = nrm(np.cross(q, dn)); return el, d2, np.stack([d2, n, np.cross(d2, n)], -1) @ basis(u2, v3(0, 0, -m)).T
+
+    def turned(s, S, sd, W, R, pole):
+        """turn of the hand round the axis of the forearm (degrees, + = supination), what is left of its rotation, and the angle between hand and forearm"""
+        m = 1 if sd == 'Left' else -1; u = v3(m, 0, 0); el, d2, D2 = s.forearm(S, sd, W, pole); E = np.swapaxes(D2, -1, -2) @ R; w = 1 + E[..., 0, 0] + E[..., 1, 1] + E[..., 2, 2]; x = (E[..., 2, 1] - E[..., 1, 2]) * m; a = 2 * np.arctan2(x, w); a = (a + np.pi) % (2 * np.pi) - np.pi; hd = mv(R, u); b = np.degrees(np.arccos(np.clip((hd * d2).sum(-1), -1, 1))); return -m * np.degrees(a), E, b, D2
+
+    goal = ()                                                                                       # [(frame, pose)]: poses the clip begins and ends with, so that arms and fists get there the short way
+
+    def aims(s, sk, P, f, tool):
+        """what natural() has to know of a shared pose P = (local rotations, places, scales) that is met in frame f"""
+        L, x, _ = P; D, X = np.empty_like(L), np.empty_like(x)
+        for i, p in enumerate(sk.par): D[i] = L[i] if p < 0 else D[p] @ L[i]; X[i] = x[i] if p < 0 else X[p] + D[p] @ x[i]
+        U = D[s.ix['UpperChest']]; o = dict(tool=None if tool is None else X[s.ix[tool]])
+        for sd, _ in SIDES: a, b, h = (X[s.ix[sd + n]] for n in ('UpperArm', 'LowerArm', 'Hand')); o[sd] = (U.T @ (b - a), U.T @ (h - a), None if tool is None else D[s.ix[tool]].T @ D[s.ix[sd + 'Hand']])
+        return f, o
+
+    def natural(s, S, sd, W0, R0, cg, ax, roll, pole, k, rad=(.046, .050, .050, .046, .042, .038)):
+        """an arm whose fist is closed round a shaft: turns the elbow round the line from shoulder to wrist and the fist round the shaft until neither the forearm nor the wrist is wrung. returns the pole and the additional roll, or None if nothing was wrong"""
+        F = S.F; m = 1 if sd == 'Left' else -1; lo, hi = s.TURN; wg, Rg = s.grip(S, sd, cg, ax, roll, pole); W = W0 * (1 - k)[:, None] + wg * k[:, None]; t, _, b, _ = s.turned(S, sd, wg, Rg, pole); bad = (k > .3) & ((t < lo - 14) | (t > hi + 14) | (b > 60)); aim = []; Un = S.D[:, s.ix['UpperChest']]
+        for f, o in s.goal:                                                                        # swivel and roll that lead to the pose of the neighbouring clip
+            f = f % F; e, h, Rr = o[sd]; sh_ = S.frame(sd + 'UpperArm')[1][f]; d_ = nrm(W[f] - sh_); p0 = nrm(pole[f] - d_ * (pole[f] @ d_)); q_ = between(nrm(h), Un[f].T @ d_) @ e; q_ = Un[f] @ q_; q_ = q_ - d_ * (q_ @ d_); a_ = np.degrees(np.arctan2(q_ @ np.cross(d_, p0), q_ @ p0)) if np.linalg.norm(q_) > .02 else 0.; b_ = None
+            if Rr is not None and k[f] > .97 and s.shaft is not None:
+                dn_ = nrm(W - S.frame(sd + 'UpperArm')[1]); p_ = nrm(pole - dn_ * (pole * dn_).sum(1)[:, None]); E = (s.shaft[f] @ Rr) @ s.grip(S, sd, cg, ax, roll, p_ * np.cos(np.radians(a_)) + np.cross(dn_, p_) * np.sin(np.radians(a_)))[1][f].T; b_ = m * np.degrees(2 * np.arctan2((E[2, 1] - E[1, 2]) * ax[f, 0] + (E[0, 2] - E[2, 0]) * ax[f, 1] + (E[1, 0] - E[0, 1]) * ax[f, 2], 1 + np.trace(E))); b_ = (b_ + 180) % 360 - 180
+            aim.append((f, a_, b_))
+        if not bad.any() and not any(abs(a) > 12 or (b is not None and abs(b) > 14) for _, a, b in aim): return None
+        A = np.arange(-100, 101, 10.); Q = np.arange(-90, 91, 15.); sh = S.frame(sd + 'UpperArm')[1]; dn = nrm(W - sh); q0 = nrm(pole - dn * (pole * dn).sum(1)[:, None]); q1 = np.cross(dn, q0); C = np.zeros((F, len(A), len(Q))); HIT = np.zeros_like(C); ex = lambda t, b: (np.maximum(np.maximum(lo - t, t - hi), 0) / 11) ** 2 + (np.maximum(b - s.BEND, 0) / 9) ** 2
+        tf, _, bf, _ = zip(*[s.turned(S, sd, W0, R0, q0 * np.cos(a) + q1 * np.sin(a)) for a in np.radians(A)])
+        for i, a in enumerate(np.radians(A)):
+            po = q0 * np.cos(a) + q1 * np.sin(a); wa, Ra = s.grip(S, sd, cg, ax, roll, po, sig=0.)
+            for j, r in enumerate(Q):
+                T = rot(ax, np.radians(r) * m); wb = cg + mv(T, wa - cg); Rb = T @ Ra; tb, _, bb, _ = s.turned(S, sd, wb, Rb, po); X = W0 * (1 - k)[:, None] + wb * k[:, None]; C[:, i, j] = k * ex(tb, bb) + .4 * (1 - k) * ex(tf[i], bf[i])
+                if s.trunk is not None and j % 3 == 0:
+                    el = s.forearm(S, sd, X, po)[0]; P = np.stack([sh + (el - sh) * .60, sh + (el - sh) * .82, el, el + (X - el) * .25, el + (X - el) * .5, el + (X - el) * .75], 1); dep = np.zeros(F)
+                    for n, pr in enumerate(rad): e = s.inside(S, P[:, n:n + 1], pr * .9)[0][:, 0]; dep = dep + e * e
+                    HIT[:, i, max(j - 1, 0):j + 2] = dep[:, None] * 16000
+            C[:, i] += .55 * (A[i] / 45) ** 2 + 5 * smooth(70, 120, abs(A[i]))
+        C += HIT + (.55 * k[:, None] * (Q[None] / 45) ** 2)[:, None]
+        for f, a_, b_ in aim: z = 5 * np.exp(-((np.arange(F) - f) / 7.) ** 2); C += z[:, None, None] * np.minimum((A - np.clip(a_, -100, 100)) / 20, 8)[None, :, None] ** 2 + (0 if b_ is None else z[:, None, None] * np.minimum((Q - np.clip(b_, -90, 90)) / 20, 8)[None, None] ** 2)
+        C3 = np.concatenate([C, C, C]) if s.loop else C; N = len(C3); ta = ((A[:, None] - A[None]) / 10.) ** 2 * .8; tb = ((Q[:, None] - Q[None]) / 15.) ** 2 * 1.2; c = C3[0].copy(); BA, BB = np.empty((N, len(A), len(Q)), np.int16), np.empty((N, len(A), len(Q)), np.int16); ia, ib = np.ogrid[:len(A), :len(Q)]
+        for f in range(1, N): x = c[None] + ta[:, :, None]; BA[f] = x.argmin(1); x = x.min(1); y = x[:, None] + tb[None]; BB[f] = y.argmin(2); c = y.min(2) + C3[f]
+        i, j = np.unravel_index(int(c.argmin()), c.shape); wa, wb = np.empty(N), np.empty(N)
+        for f in range(N - 1, -1, -1):
+            wa[f], wb[f] = A[i], Q[j]
+            if f: j2 = BB[f, i, j]; i, j = BA[f, i, j2], j2
+        wa, wb = blur(wa, 2.6, False), blur(wb, 3.2, False); cut = slice(F, 2 * F) if s.loop else slice(None); wa, wb = wa[cut], wb[cut]; g = np.exp(-(C - C.min((1, 2), keepdims=True)) / .3) * np.exp(-((A[None, :, None] - wa[:, None, None]) / 30.) ** 2 - ((Q[None, None] - wb[:, None, None]) / 34.) ** 2); z = g.sum((1, 2)) + 1e-300; wa, wb = blur((g * A[None, :, None]).sum((1, 2)) / z, 2., s.loop), blur((g * Q[None, None]).sum((1, 2)) / z, 2., s.loop); a = np.radians(wa); s.log[sd + 'Nat'] = (wa, wb, C, A, Q); s.log[sd + 'Aim'] = aim; return q0 * np.cos(a)[:, None] + q1 * np.sin(a)[:, None], wb
+
+    def within(s, S, sd, W, R, pole, a0=62., a1=98., mid=6.):
+        """a free hand turns no further than its forearm can"""
+        m = 1 if sd == 'Left' else -1; t, E, _, D2 = s.turned(S, sd, W, R, pole); x = abs(t - mid); y = np.where(x > a0, a0 + (a1 - a0) * np.tanh((x - a0) / (a1 - a0)), x); d = (y - x) * np.sign(t - mid); return D2 @ rot(v3(m, 0, 0), np.radians(-m * d)) @ E
+
+    def mix(s, S, sd, W, R0, R1, pole, k):
+        """from hand rotation R0 to R1, the turn of the forearm goes the way an arm can go"""
+        m = 1 if sd == 'Left' else -1; t0, E0, _, D2 = s.turned(S, sd, W, R0, pole); t1, E1, _, _ = s.turned(S, sd, W, R1, pole); u = v3(m, 0, 0); un = lambda E, t: rot(u, np.radians(m * t)) @ E; return D2 @ rot(u, np.radians(-m * (t0 * (1 - k) + t1 * k))) @ between_rot(un(E0, t0), un(E1, t1), k)
+
+    def arm_to(s, S, sd, W, R, pole): m = 1 if sd == 'Left' else -1; s.log[sd + 'Arm'] = S.ik(sd + 'UpperArm', sd + 'LowerArm', sd + 'Hand', W, pole, v3(0, 0, -m), soft=.97, end=R, twist=.55, unroll=False)
 
     def free(s, S, sd, q):
         """open hand: at = wrist, fd = where the fingers point, pl = where the palm looks; sp = 'world', 'chest' (moves with the upper chest) or 'hips'"""
@@ -192,8 +337,8 @@ class Person:
         b = s.ix['UpperChest' if sp == 'chest' else 'Hips']; U = S.D[:, b]; return S.X[:, b] + mv(U, at - s.SK.P[b]), nrm(mv(U, fd)), nrm(mv(U, pl))
 
     def hand(s, S, sd, q, weapon=None, fix=False):
-        """q: free part (see free), grip = share of the fist on the weapon 0..1, z = place on the shaft, flip = -1 thumb towards the butt, roll, pole (extra pull of the elbow), curl, clav. returns the shift the weapon needs so that it stays in the fist"""
-        F = S.F; f = lambda k, d=0.: np.broadcast_to(np.asarray(d if q.get(k) is None else q[k], float), (F,)); v = lambda k: np.broadcast_to(np.zeros(3) if q.get(k) is None else np.asarray(q[k], float), (F, 3)); m = 1 if sd == 'Left' else -1; w = f('grip', 0. if weapon is None else 1.); W, fd, pl = s.free(S, sd, q); Rf = basis(fd, pl) @ basis(v3(m, 0, 0), v3(0, 0, -1)).T; z = f('z')
+        """q: free part (see free), grip = share of the fist on the weapon 0..1, z = place on the shaft, flip = -1 thumb towards the butt, roll, pole (extra pull of the elbow), curl, clav, shift (m, in the world, for the free hand). returns the shift the weapon needs so that it stays in the fist"""
+        F = S.F; f = lambda k, d=0.: np.broadcast_to(np.asarray(d if q.get(k) is None else q[k], float), (F,)); v = lambda k: np.broadcast_to(np.zeros(3) if q.get(k) is None else np.asarray(q[k], float), (F, 3)); m = 1 if sd == 'Left' else -1; w = f('grip', 0. if weapon is None else 1.); W, fd, pl = s.free(S, sd, q); W = W if q.get('shift') is None else W + q['shift']; U_ = S.D[:, s.ix['UpperChest']]; Rf = U_ @ gentle(T_(U_) @ basis(fd, pl) @ basis(v3(m, 0, 0), v3(0, 0, -1)).T, s.loop); z = f('z')
         rel = q.get('release', 0.) if weapon is not None else 0.; ev = np.where((w[:-1] > .995) & (w[1:] <= .995))[0] if rel else []
         if weapon is not None: Xw, Rw = weapon; cg = Xw + Rw[..., 2] * z[:, None]; tgt = W * (1 - w[:, None]) + cg * w[:, None]
         else: tgt = W
@@ -206,9 +351,17 @@ class Person:
                 if it == 0: W00, Rf00 = (W, Rf) if len(ev) else (W0, Rf0)
                 W = W0 * (1 - k)[:, None] + wg * k[:, None]
                 if it == 0: po = s.swivel(S, sd, W, po, s.loop, stiff=q.get('stiff', 1.))
-            Rf = between_rot(s.relax(S, sd, W0, Rf0, po), Rg, k); tight = f('tight', 1.); cu = cu * (1 - k)[:, None] + k[:, None] * np.array([56, 60, 62, 62.]) * tight[:, None]
-        else: po = s.swivel(S, sd, W, po, s.loop, stiff=q.get('stiff', 1.)); Rf = s.relax(S, sd, W, Rf0, po)
-        s.arm_to(S, sd, W, Rf, po); s.fingers(S, sd, cu, f('spread', 3.), f('thumb', np.nan), w)
+            s.shaft = Rw if q.get('tool') is None else None; nat = s.natural(S, sd, W0, Rf0, cg, Rw[..., 2] * f('flip', 1.)[:, None], f('roll'), po, k) if q.get('natural', True) else None
+            if nat is not None:
+                po = nat[0]; wg, Rg = s.grip(S, sd, cg, Rw[..., 2] * f('flip', 1.)[:, None], f('roll') + nat[1], po)
+                for a in ev: W0, Rf0 = s.let_go(S, W00, Rf00, wg, Rg, a, rel, w)
+                W = W0 * (1 - k)[:, None] + wg * k[:, None]
+            Rf = s.mix(S, sd, W, s.within(S, sd, W0, s.relax(S, sd, W0, Rf0, po), po), Rg, po, k); Rf = U_ @ gentle(T_(U_) @ Rf, s.loop, 20., np.where(k > .97, 1., 0.)); t, _, b, _ = s.turned(S, sd, W, Rf, po); s.log[sd + 'Turn'], s.log[sd + 'Bend'] = t, b; tight = f('tight', 1.); cu = cu * (1 - k)[:, None] + k[:, None] * np.array([56, 60, 62, 62.]) * tight[:, None]
+        else: po = s.swivel(S, sd, W, po, s.loop, stiff=q.get('stiff', 1.)); Rf = s.within(S, sd, W, s.relax(S, sd, W, Rf0, po), po)
+        s.arm_to(S, sd, W, Rf, po); h = None
+        if s.grasp is not None and weapon is not None: al = mv(T_(S.D[:, s.ix[sd + 'Hand']]), Rw[..., 2] * f('flip', 1.)[:, None]); h = np.degrees(np.arctan2(al[:, 0] * m, -al[:, 1]))
+        if h is not None and (k > .9).any(): i = np.where(k > .9)[0]; j = np.arange(F); h = np.where(k > .9, h, h[i[np.abs(j[:, None] - i[None]).argmin(1)]])       # while it opens or closes the fist keeps the shape of the grip it leaves or meets
+        s.fingers(S, sd, cu, f('spread', 3.), f('thumb', np.nan), k, h, f('tight', 1.), q.get('pose'))
         if weapon is not None: i = s.ix[sd + 'Hand']; sh = (S.X[:, i] - W) * (w > .5)[:, None]; s.log[sd + 'Off'] = np.linalg.norm(S.X[:, i] - W, axis=1) * (w > .98); e = s.ix[sd + 'LowerArm']; fa = nrm(S.X[:, i] - S.X[:, e]); hd = mv(S.D[:, i], v3(m, 0, 0)); s.log[sd + 'Wrist'] = np.degrees(np.arccos(np.clip((fa * hd).sum(1), -1, 1)))
         return sh
 
@@ -221,13 +374,24 @@ class Person:
         """turns a free hand towards its forearm where the wrist would bend by more than a joint allows"""
         m = 1 if sd == 'Left' else -1; sh = S.frame(sd + 'UpperArm')[1]; l1 = np.linalg.norm(s.P(sd + 'LowerArm') - s.P(sd + 'UpperArm')); l2 = np.linalg.norm(s.P(sd + 'Hand') - s.P(sd + 'LowerArm')); d = W - sh; L = np.clip(np.linalg.norm(d, axis=1), .05, (l1 + l2) * .985); dn = nrm(d); q = nrm(pole - dn * (pole * dn).sum(1)[:, None]); ca = np.clip((l1 * l1 + L * L - l2 * l2) / (2 * l1 * L), -1, 1); fa = nrm(sh + dn * L[:, None] - sh - (dn * ca[:, None] + q * np.sqrt(1 - ca * ca)[:, None]) * l1); hd = mv(R, v3(m, 0, 0)); x = np.cross(hd, fa); sn_ = np.linalg.norm(x, axis=1); a = np.degrees(np.arctan2(sn_, (hd * fa).sum(1))); b = np.where(a > a0, a0 + (a1 - a0) * np.tanh((a - a0) / (a1 - a0)), a); return rexp(x / (sn_ + 1e-9)[:, None] * np.radians(a - b)[:, None]) @ R
 
-    def fingers(s, S, sd, curl, spread, thumb, w):
-        """curl: flexion of the four fingers in degrees; the thumb closes with them and lies across a held shaft"""
-        SK, m = s.SK, 1 if sd == 'Left' else -1; ax = v3(0, m, 0)
+    grasp = None                                                                                    # table made by grasp.py: how the hand closes round its weapon
+
+    def fingers(s, S, sd, curl, spread, thumb, w, h=None, tight=1., pose=None):
+        """curl: flexion of the four fingers in degrees. w: share of the closed grip; h: angle between shaft and palm. the fingers bend until they touch the shaft, the thumb lies over them; an empty fist closes the same way"""
+        SK, m = s.SK, 1 if sd == 'Left' else -1; ax = v3(0, m, 0); G = s.grasp; B = curl[:, :, None] * np.array([.95, 1.20, .72])
+        if G is not None and h is not None:
+            hh = np.clip(h, G['H'][0], G['H'][-1]); F_ = np.stack([[np.interp(hh, G['H'], G['F'][:, a, b]) for b in range(3)] for a in range(4)]).transpose(2, 0, 1); T1 = np.stack([np.interp(hh, G['H'], G['T'][:, a]) for a in range(5)], 1); u_ = np.reshape(w, (-1, 1, 1)); free = (curl - np.array([56, 60, 62, 62.]) * (np.asarray(tight) * w)[:, None]) / np.maximum(1 - w, 1e-6)[:, None]
+            B = np.clip(free, -30, 95)[:, :, None] * np.array([.95, 1.20, .72]) * (1 - u_) + F_ * np.reshape(np.asarray(tight, float) + 0 * w, (-1, 1, 1)) * u_
+        if pose is not None: pk, pF, pT = pose; pk = np.asarray(pk, float); B = B * (1 - pk)[:, None, None] + np.asarray(pF) * pk[:, None, None]; spread = spread * (1 - pk)                      # a solved shape of the hand, e.g. the pinch of a small glass
         for j, f in enumerate(FING):
-            for i, (n, g) in enumerate((('Proximal', .95), ('Intermediate', 1.20), ('Distal', .72))):
-                Q = rot(ax, np.radians(curl[:, j] * g)); Q = rot(v3(0, 0, -m), np.radians(spread * (1.5 - j) * smooth(70, 10, curl[:, j]))) @ Q if i == 0 else Q; S.turn(f'{sd}{f}{n}', Q)
-        th = np.where(np.isfinite(thumb), thumb, curl[:, 0] * .62); d = nrm(SK.P[SK.ix[sd + 'ThumbDistal']] - SK.P[SK.ix[sd + 'ThumbProximal']]); fl = nrm(np.cross(d, v3(m * .75, .15, .55))); op = 14 + 34 * smooth(5, 60, th); S.turn(sd + 'ThumbMetacarpal', rot(nrm(SK.P[SK.ix[sd + 'Hand']] - SK.P[SK.ix[sd + 'MiddleProximal']]) * -m, np.radians(op)) @ rot(fl, np.radians(6 + .30 * th))); S.turn(sd + 'ThumbProximal', rot(fl, np.radians(8 + .62 * th))); S.turn(sd + 'ThumbDistal', rot(fl, np.radians(6 + .85 * th)))
+            for i, n in enumerate(('Proximal', 'Intermediate', 'Distal')):
+                Q = rot(ax, np.radians(B[:, j, i])); Q = rot(v3(0, 0, -m), np.radians(spread * (1.5 - j) * smooth(70, 10, curl[:, j]))) @ Q if i == 0 else Q; S.turn(f'{sd}{f}{n}', Q)
+        th = np.where(np.isfinite(thumb), thumb, curl[:, 0] * .62); d = nrm(SK.P[SK.ix[sd + 'ThumbDistal']] - SK.P[SK.ix[sd + 'ThumbProximal']]); fl = nrm(np.cross(d, v3(m * .75, .15, .55))); op = 14 + 34 * smooth(5, 60, th); TR = [rot(nrm(SK.P[SK.ix[sd + 'Hand']] - SK.P[SK.ix[sd + 'MiddleProximal']]) * -m, np.radians(op)) @ rot(fl, np.radians(6 + .30 * th)), rot(fl, np.radians(8 + .62 * th)), rot(fl, np.radians(6 + .85 * th))]
+        if G is not None:
+            from grasp import thumb_rot
+            fist = smooth(30, 56, curl[:, :2].mean(1)); k = np.zeros(S.F) if h is None else np.asarray(w, float); u = np.where(np.isfinite(thumb), 0., (k + (1 - k) * fist) * np.clip((np.asarray(tight, float) + 0 * k - .4) / .5, 0, 1)); u = blur(u, 1.7 * FPS / 60, s.loop); q = np.tile(G['tf'], (S.F, 1)) if h is None else T1 * k[:, None] + G['tf'] * (1 - k)[:, None]; TR = [between_rot(a, b, u) for a, b in zip(TR, thumb_rot(q, G['fl'], m))]
+            if pose is not None: TR = [between_rot(a, b, pk) for a, b in zip(TR, thumb_rot(np.tile(np.asarray(pT, float), (S.F, 1)), G['fl'], m))]
+        for n, Q in zip(('Metacarpal', 'Proximal', 'Distal'), TR): S.turn(f'{sd}Thumb{n}', Q)
 
 
 # ---------------------------------------------------------------- steps
@@ -335,7 +499,9 @@ def fit_weapon(PN, S, X, Rw, zR, zL, gR, gL, solid=1., rmax=.585, rmin=.24, its=
         if pts is not None: X = X + np.maximum(f(floor) - (X[:, 2] + np.einsum('fj,pj->fp', Rw[:, 2], pts).min(1)), 0)[:, None] * UP
         C = X - X0; s_ = 2.6 * (1 - k / (its - 1)) + .6; C = blur(np.concatenate([C, C, C]) if PN.loop else C, s_)[F:2 * F] if PN.loop else blur(C, s_)
     X = X0 + C
-    if pts is not None: X = X + np.maximum(f(floor) - (X[:, 2] + np.einsum('fj,pj->fp', Rw[:, 2], pts).min(1)), 0)[:, None] * UP
+    if pts is not None:                                                                            # the last lift off the ground is rounded as well: no corner in the way of the hands
+        from scipy.ndimage import maximum_filter1d
+        q = np.maximum(f(floor) - (X[:, 2] + np.einsum('fj,pj->fp', Rw[:, 2], pts).min(1)), 0); X = X + blur(maximum_filter1d(q, 7, mode='wrap' if PN.loop else 'nearest'), 1.7, PN.loop)[:, None] * UP
     PN.log['fit'] = np.linalg.norm(X - X0, axis=1); return X
 
 
@@ -386,7 +552,7 @@ def meet(S, a=None, b=None, n=10, slow=(), ns=16, rope_=(), far=.30):
 
 class Poses:
     """poses in which clips meet, solved once and kept on disk until one of the sources changes. want: names of loops, or (clip, seconds)"""
-    def __init__(s, path, files, want, solve): s.path, s.files, s.want, s.solve = path, files, want, solve; s.d = None
+    def __init__(s, path, files, want, solve, more=None): s.path, s.files, s.want, s.solve, s.more = path, files, want, solve, more; s.d = None
 
     def load(s):
         import hashlib, os, pickle
@@ -397,6 +563,6 @@ class Poses:
                 if q[0] == h: s.d = q[1]
             if s.d is None:
                 s.d = {}
-                for w in s.want: n, x = w if isinstance(w, tuple) else (w, 0.); S = s.solve(n); s.d[w] = pose_of(S, int(round(x * FPS)))
+                for w in s.want: n, x = w if isinstance(w, tuple) else (w, 0.); S = s.solve(n); s.d[w] = pose_of(S, int(round(x * FPS))); s.d['more', w] = None if s.more is None else s.more(S, int(round(x * FPS)))
                 pickle.dump((h, s.d), open(s.path + f'.{os.getpid()}', 'wb')); os.replace(s.path + f'.{os.getpid()}', s.path)
         return s.d

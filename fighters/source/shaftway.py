@@ -1,0 +1,5 @@
+"""way of the shaft frame by frame: direction of the head (azimuth 0 = ahead, + = left; elevation), where the blade points, turn per frame. usage: shaftway.py who clip f0 f1 [bone]"""
+import sys, importlib, numpy as np
+from skel import *
+who, clip, f0, f1 = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]); an = importlib.import_module(who + '_anim'); b = an.IX[sys.argv[5] if len(sys.argv) > 5 else 'Scythe']; B = an.bake(clip); S = B['S']; D = S.D[:, b]; F = S.F; k = [(f % F) if B['loop'] else min(max(f, 0), F - 1) for f in range(f0, f1 + 1)]; w = D[k][:, :, 2]; bl = -D[k][:, :, 1]; w0 = np.degrees(np.linalg.norm(rlog(T_(D[k][:-1]) @ D[k][1:]), axis=1)); sw = np.degrees(np.arccos(np.clip((w[:-1] * w[1:]).sum(1), -1, 1)))
+for i, f in enumerate(k): print(f'{f:4d} head az {np.degrees(np.arctan2(w[i, 0], -w[i, 1])):5.0f} el {np.degrees(np.arcsin(w[i, 2])):4.0f}  blade {np.round(bl[i], 2)}  X {np.round(S.X[f, b], 2)}' + ('' if i == 0 else f'  turn {w0[i - 1]:5.1f}, of the shaft {sw[i - 1]:5.1f}'))

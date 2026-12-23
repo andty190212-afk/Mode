@@ -1,16 +1,25 @@
 """every movement of Rovan. in place, 30 fps. the scythe leads, the hands follow it, the body carries its weight"""
-import numpy as np, sys
+import numpy as np, sys, os
 from skel import *
+import grasp, cover
 from fighter import *
 from cloth import cloth
 import rovan_model as G, rovan_rig as R
-SK = R.skeleton(); PN = Person(SK); PN.trunk = R.trunk_profile(); IX = SK.ix; RP = lambda b: SK.P[IX[b]]
+SK = R.skeleton(); PN = Person(SK); PN.trunk = R.trunk_profile(); PN.grasp = grasp.load('rovan'); IX = SK.ix; RP = lambda b: SK.P[IX[b]]
 TOPZ, BUTTZ, RING = G.TOP, G.BUTT, G.BUTT - .0855                                                # places on the shaft: head, butt, ring of the chain
 CHF = [(np.stack([r[:, 0], r[:, 2], np.cross(r[:, 0], r[:, 2])], 1)) for r, x in G.chain_frames()]; CB = [IX[b] for b in R.SCYTHE]; NB = len(CB)
 # how the scythe lies on the right shoulder, in the rest space of the upper chest
 CARRY_W, CARRY_B = nrm(v3(.10, .80, .44)), v3(.97, -.02, .23); CARRY_R = frame_(CARRY_W, CARRY_B); CARRY_C = v3(-.128, .022, 1.580); CARRY_X = CARRY_C + CARRY_W * .25; CARRY_H = -.585
 LEGCAPS = [(s + 'UpperLeg', RP(s + 'UpperLeg') + v3(0, 0, .02), RP(s + 'LowerLeg'), .122, .090) for s, _ in SIDES] + [(s + 'LowerLeg', RP(s + 'LowerLeg'), RP(s + 'Foot') + v3(0, 0, .10), .088, .074) for s, _ in SIDES]
-BACKCAPS = [('UpperChest', (0, .080, 1.33), (0, .080, 1.47), .100, .085, 1), ('UpperChest', (-.13, .045, 1.485), (.13, .045, 1.485), .090, .090, 1), ('Chest', (0, .060, 1.12), (0, .070, 1.32), .100, .110, 1), ('Hips', (0, .070, .92), (0, .060, 1.08), .110, .105, 1), ('Head', (0, .030, 1.700), (0, .030, 1.780), .085, .108, 1), ('Neck', (0, .030, 1.55), (0, .025, 1.64), .075, .06, 1)]
+FOOTCAPS = [(s + 'Foot', RP(s + 'Foot') * (1, 0, 0) + v3(0, .055, .060), RP(s + 'Foot') * (1, 0, 0) + v3(0, -.110, .050), .058, .052, 1) for s, _ in SIDES]                   # only where he kneels: the hem must slide over the heels
+def _trunk():
+    """the clothed body as lying capsules, one every 5 cm: (bone, left end, right end, radius)"""
+    H = [(.93, .160, -.105, .135), (.98, .165, -.112, .138), (1.04, .158, -.120, .133), (1.10, .152, -.118, .131), (1.16, .154, -.117, .131), (1.22, .172, -.124, .133), (1.28, .184, -.134, .142), (1.34, .186, -.142, .148), (1.40, .190, -.143, .150), (1.455, .205, -.060, .146), (1.505, .200, -.040, .122)]; o = []           # height, half width, front, back
+    for z, w, f, b in H: r = (b - f) / 2; o.append(('Hips' if z < 1.045 else 'Spine' if z < 1.15 else 'Chest' if z < 1.27 else 'UpperChest', (r - w, (f + b) / 2, z), (w - r, (f + b) / 2, z), r, r, 1))
+    return o
+
+
+BACKCAPS = _trunk() + [('Head', (0, .030, 1.700), (0, .030, 1.780), .085, .108, 1), ('Neck', (0, .030, 1.55), (0, .025, 1.64), .085, .06, 1)] + [q for s, _ in SIDES for q in ((s + 'UpperArm', RP(s + 'UpperArm'), RP(s + 'LowerArm'), .078, .062, 1), (s + 'LowerArm', RP(s + 'LowerArm'), RP(s + 'Hand'), .062, .05, 1))]
 WPTS = np.concatenate([G.BLADE + np.array([(0, 0, .06)] * len(G.BLADE)), G.BLADE, [(0, .275, .765), (0, 0, G.TOP + .06), (0, 0, G.BUTT - .11)]])    # points of the scythe that may meet the ground
 span = lambda t, loop: t[-1] + 1 / FPS if loop else t[-1]
 
@@ -23,6 +32,8 @@ def weapon(S, c):
     if np.any(c.get('fist', 0)): X = X - Rw[..., 2] * (np.broadcast_to(np.asarray(c['right']['z'], float), (F,)) * np.broadcast_to(np.asarray(c['fist'], float), (F,)))[:, None]                                                # wx is the way of the right fist, not of the middle of the shaft
     if np.any(c.get('fit', 0)):
         g = lambda sd, d, e: np.broadcast_to(np.asarray(c.get(sd, {}).get(d, e), float), (F,)); h = lambda sd, e: g(sd, 'hold', 0.) if 'hold' in c.get(sd, {}) or c.get(sd, {}).get('tool') is not None else g(sd, 'grip', e); X1 = fit_weapon(PN, S, X, Rw, g('right', 'z', CARRY_H), g('left', 'z', 0.), h('right', 1.), h('left', 0.), np.broadcast_to(np.asarray(c.get('solid', 1.), float), (F,)) * (1 - smooth(0, .6, k)), pts=WPTS, floor=c.get('dig', .03)); f = np.broadcast_to(np.asarray(c['fit'], float), (F,))[:, None]; X = X * (1 - f) + X1 * f
+    for f, o in PN.goal:                                                                           # where the neighbouring clip has it: the correction of the fit may differ, the place may not
+        fr = np.arange(F); X = X + (o['tool'] - X[f % F]) * (1 - smooth(0, 15, abs(fr - f % F)))[:, None] * (1 - k[f % F])
     if k.max() == 0: return aloft(c, X.copy(), Rw.copy())
     k = smooth(0, 1, k); return aloft(c, X * (1 - k)[:, None] + Xc * k[:, None], between_rot(Rw, Rc, k))
 
@@ -35,22 +46,121 @@ def aloft(c, X, R):
 
 def links(S, c, X, Rw, loop):
     """the chain between the cuff and the butt of the scythe"""
-    F = S.F; la = IX['LeftLowerArm']; A = S.X[:, la] + mv(S.D[:, la], G.CUFFRING - SK.P[la]); ck = c.get('chain_from'); A = A if ck is None else A + (S.X[:, IX['LeftHand']] + mv(S.D[:, IX['LeftHand']], v3(PN.fist[0] * PN.HL, 0, -PN.fist[1] * PN.HL)) - A) * np.broadcast_to(np.asarray(ck, float), (F,))[:, None]; B = X + Rw[..., 2] * RING if c.get('chain_to') is None else c['chain_to']; caps = []
-    for b, a0, b0, r0, r1 in (('Hips', (0, .012, .93), (0, .012, 1.05), .165, .155), ('Chest', (0, .012, 1.10), (0, .012, 1.40), .150, .165), ('LeftUpperLeg', RP('LeftUpperLeg') + v3(.015, 0, 0), RP('LeftLowerLeg') + v3(.02, 0, 0), .160, .175), ('RightUpperLeg', RP('RightUpperLeg'), RP('RightLowerLeg'), .115, .100), ('LeftLowerLeg', RP('LeftLowerLeg') + v3(.02, 0, 0), RP('LeftFoot'), .165, .080), ('RightLowerLeg', RP('RightLowerLeg'), RP('RightFoot'), .085, .065), ('Head', (0, -.012, 1.690), (0, .010, 1.790), .112, .118), ('Neck', (0, .015, 1.55), (0, .010, 1.64), .095, .085), ('UpperChest', (-.150, .018, 1.462), (.150, .018, 1.462), .088, .088), ('LeftUpperArm', RP('LeftUpperArm'), RP('LeftLowerArm'), .080, .070), ('RightUpperArm', RP('RightUpperArm'), RP('RightLowerArm'), .066, .050), ('RightLowerArm', RP('RightLowerArm'), RP('RightHand'), .048, .040)): b = IX[b]; caps.append((S.X[:, b] + mv(S.D[:, b], np.asarray(a0, float) - SK.P[b]), S.X[:, b] + mv(S.D[:, b], np.asarray(b0, float) - SK.P[b]), r0, r1))
-    P, L = rope(A, B, c.get('chain', 1.25), NB, G.SEG, loop=loop, caps=caps, damp=c.get('chain_damp', .994)); m = (L / G.SEG).astype(int); P = blur(P, .5 * FPS / 30, loop) if c.get('chain_soft', 1) else P; P[:, 0] = B; side = mv(S.D[:, la], v3(0, 1., 0)); side = nrm(side); z0 = nrm(B - A); xa = side; prev = None
+    F = S.F; la = IX['LeftLowerArm']; A = S.X[:, la] + mv(S.D[:, la], G.CUFFRING - SK.P[la]); ck = c.get('chain_from'); A = A if ck is None else A + (S.X[:, IX['LeftHand']] + mv(S.D[:, IX['LeftHand']], v3(PN.fist[0] * PN.HL, 0, -PN.fist[1] * PN.HL)) + c.get('chain_lip', 0.) - A) * np.broadcast_to(np.asarray(ck, float), (F,))[:, None]; B = X + Rw[..., 2] * RING if c.get('chain_to') is None else c['chain_to']; caps = []
+    for b, a0, b0, r0, r1 in (('Hips', (0, .012, .93), (0, .012, 1.05), .165, .155), ('Chest', (0, .012, 1.10), (0, .012, 1.40), .150, .165), ('LeftUpperLeg', RP('LeftUpperLeg') + v3(.015, 0, 0), RP('LeftLowerLeg') + v3(.01, 0, 0), .130, .110), ('RightUpperLeg', RP('RightUpperLeg'), RP('RightLowerLeg'), .115, .100), ('LeftLowerLeg', RP('LeftLowerLeg') + v3(.01, 0, 0), RP('LeftFoot'), .105, .075), ('RightLowerLeg', RP('RightLowerLeg'), RP('RightFoot'), .085, .065), ('Head', (0, -.012, 1.690), (0, .010, 1.790), .112, .118), ('Neck', (0, .015, 1.55), (0, .010, 1.64), .095, .085), ('UpperChest', (-.150, .018, 1.462), (.150, .018, 1.462), .088, .088), ('LeftUpperArm', RP('LeftUpperArm'), RP('LeftLowerArm'), .080, .070), ('RightUpperArm', RP('RightUpperArm'), RP('RightLowerArm'), .066, .050), ('RightLowerArm', RP('RightLowerArm'), RP('RightHand'), .048, .040)): b = IX[b]; caps.append((S.X[:, b] + mv(S.D[:, b], np.asarray(a0, float) - SK.P[b]), S.X[:, b] + mv(S.D[:, b], np.asarray(b0, float) - SK.P[b]), r0, r1))
+    P, L = rope(A, B, c.get('chain', 1.25), NB, G.SEG, loop=loop, caps=caps, damp=c.get('chain_damp', .994), tri=getattr(S, 'coat', None), begin=c.get('chain0'), end=c.get('chain1'), rub=.4); m = (L / G.SEG).astype(int); S.raw_chain = P; P = calm_links(P, A, B, L, G.SEG, 1., loop); P = exact(cover.drape(S, 'rovan', P, A, L, G.SEG, loop=loop), A, L, G.SEG); side = mv(S.D[:, la], v3(0, 1., 0)); side = nrm(side); z0 = nrm(B - A); xa = side; prev = None
     for i in range(NB):
         j = NB - 1 - i; x1 = P[:, j]; up = np.where((j < m)[:, None], P[:, min(j + 1, NB)], A); d = x1 - up; l = np.linalg.norm(d, axis=1); vis = j <= m; dn = np.where((vis & (l > 1e-5))[:, None], d / (l[:, None] + 1e-12), nrm(P[np.arange(F), np.minimum(m, NB)] - A + 1e-9)); s = np.where(j < m, 1., np.where(j == m, np.clip(l / G.SEG, .001, 1), .001)); org = np.where(vis[:, None], up, A); xa = nrm(xa - dn * (xa * dn).sum(1)[:, None]); W = np.stack([xa, dn, np.cross(xa, dn)], -1); put(S, CB[i], org, W @ CHF[i].T); S.S[:, CB[i]] = s
     S.log_chain = P
 
 
+def grips_of(S):
+    """where the chain leaves the scythe (B) and the cuff or the fist (A), as seen from the scythe and from the forearm; the length of chain that is out"""
+    la, sc = IX['LeftLowerArm'], IX['Scythe']; hid = S.S[:, CB[0]] < .01; k = (S.S[:, CB[::-1]] > .01).sum(1); A = S.X[np.arange(S.F), np.array(CB[::-1])[np.clip(k - 1, 0, NB - 1)]]; i = CB[-1]; B = S.X[:, i] + mv(S.D[:, i], SK.tail[i] - SK.P[i])
+    return mv(T_(S.D[:, la]), A - S.X[:, la]), mv(T_(S.D[:, sc]), B - S.X[:, sc])
+
+
+def relink(S, was, ends, floor=.018):
+    """meet() carries every link over on its own; here the chain gets its length back: it hangs on the butt of the scythe and in the cuff, and no link is stretched or squeezed. then it goes over the coat once more, which has been laid upon the legs in the meantime. ends: is the first, is the last frame bent (they stay)"""
+    F = S.F; u = np.arange(F); free = np.ones(F)
+    for on, e in zip(ends, (0, F - 1)):
+        if on: free = free * smooth(0, 3, abs(u - e))
+    if not any(ends): return S
+    fr = u; a_, b_ = was; la, sc = IX['LeftLowerArm'], IX['Scythe']; A = S.X[fr, la] + mv(S.D[fr, la], a_[fr]); B = S.X[fr, sc] + mv(S.D[fr, sc], b_[fr]); n = len(fr); ch = CB[::-1]; r = np.arange(n)      # ch[j] reaches from joint j + 1 to joint j; joint 0 is the ring at the butt
+    L = np.clip(S.S[fr][:, ch], 0, 1); L = np.where(L > .0015, L, 0).sum(1) * G.SEG; L = np.clip(np.maximum(L, np.linalg.norm(A - B, axis=1) * 1.002), 0, NB * G.SEG * .9999); m = (L / G.SEG).astype(int); rest = L - m * G.SEG
+    X = np.concatenate([B[:, None], S.X[fr][:, ch]], 1); up = np.arange(NB + 1)[None] > m[:, None]; X = np.where(up[:, :, None], A[:, None], X); X = exact(X, A, L, G.SEG, floor); X = cover.drape(S, 'rovan', X, A, L, G.SEG, on=free); dn0 = np.stack([mv(S.D[fr, i], SK.tail[i] - SK.P[i]) for i in ch], 1) / G.SEG; X = exact(X, A, L, G.SEG, floor); fr = u[free > 0]; X, A, m, r, dn0 = X[fr], A[fr], m[fr], r[fr], dn0[fr]
+    for j, i in enumerate(ch):
+        vis = j <= m; org = np.where((j < m)[:, None], X[:, min(j + 1, NB)], A); d = X[:, j] - org; l = np.linalg.norm(d, axis=1); q = nrm(dn0[:, j]); R = between(q, np.where((vis & (l > 1e-4))[:, None], d / (l[:, None] + 1e-12), q)); S.D[fr, i] = R @ S.D[fr, i]; S.X[fr, i] = org; S.S[fr, i] = np.where(j < m, 1., np.where(j == m, np.clip(l / G.SEG, .001, 1), .001))
+    S.log_chain[fr] = X; return S
+
+
+def tuck(S, ends, mend=False, lay=1., n=22, m=34):
+    """near its bent ends the coat is laid upon the legs once more; the first and the last frame stay"""
+    u = np.arange(S.F); on = np.zeros(S.F)
+    for q, e in zip(ends, (0, S.F - 1)):
+        if q: on = np.maximum(on, 1 - smooth(n, m, abs(u - e)))
+    on = on * lay
+    if ends[0]: on = on * smooth(0, 4, u)
+    if ends[1]: on = on * smooth(0, 4, S.F - 1 - u)
+    for i, p in enumerate(G.PANEL): cover.again(S, SK, [[R.COAT[i][j].format(k + 1) for k in range(p['K'])] for j in range(len(p['ch']))], 'rovan', on, mend=mend)
+    return S
+
+
+def skin_of(S, ch, ou, P):
+    """the cloth as triangles whose normals point outwards (F, n, 3, 3)"""
+    A = np.concatenate([np.stack([S.X[:, IX[q[0]]] for q in ch], 1)[:, :, None], P], 2); A0 = np.array([[SK.P[IX[q[0]]]] + [SK.tail[IX[b]] for b in q] for q in ch]); T = []
+    for a in range(len(ch) - 1):
+        for k in range(P.shape[2]):
+            for u, v, w in (((a, k), (a + 1, k), (a, k + 1)), ((a + 1, k + 1), (a, k + 1), (a + 1, k))):
+                if np.cross(A0[v] - A0[u], A0[w] - A0[u]) @ (ou[a] + ou[a + 1]) < 0: v, w = w, v
+                T.append(np.stack([A[:, u[0], u[1]], A[:, v[0], v[1]], A[:, w[0], w[1]]], 1))
+    return np.stack(T, 1)
+
+
+BANGSTOP = [([f'Bangs_{i}_{s}' for i in (1, 2)], (((0, 1., 0), .028), ((m, 0, 0), .028))) for s, m in (('L', -1.), ('R', 1.))]               # loose locks swing away from the face, not into it
+
+
+def air(S, c, loop):
+    """wind against him, m/s, and the poses in which the clip begins and ends"""
+    t, F = S.t, S.F; T = span(t, loop); n1 = max(1, round(T / 2.6)); q = lambda n, ph=0., a=1.: a * np.sin(2 * np.pi * n * t / T + ph); gust = np.stack([q(n1, .3, .35) + q(2 * n1, 1.1, .2), q(n1, 1.7, .35), 0 * t], 1) * np.broadcast_to(np.asarray(c.get('air', 1.), float), (F,))[:, None]; w = gust + (0 if c.get('wind') is None else np.broadcast_to(c['wind'], (F, 3))); en = (*c['ends'], min(18, F // 2), 8) if c.get('ends') else None; return w, en
+
+
+def locks(S, c, loop):
+    """long hair and the loose strands"""
+    F = S.F; w, en = air(S, c, loop)
+    cloth(S, [[f'HairTail_{i + 1}' for i in range(6)]], [v3(0, 1, 0)], k=(260., 60., 14., 5., 2., 1.), c=(12., 6., 2.4, 1.2, .8, .6), drag=(3.2, 3.6, 4., 4.4, 4.8, 5.), g=8., loop=loop, wind=w, caps=BACKCAPS, sheet=False, floor=.02, hang=0., push=.03, its=8, rate=600, soft=.6, fps=FPS, bend=(600., 420., 300., 220., 170., 140.), thick=(.045, .045, .046, .044, .027, .020), clear=(.06, .8), ends=en, **{'inner': .3, 'limit': (46., 26., 22., 20., 20., 20.), **c.get('mane', {})})
+    for q in BANGSTOP: chain(S, q[0], (190., 110.), (13., 8.), 22, loop=loop, wind=w * 2.2, fps=FPS, stop=q[1])
+
+
 def followers(S, c, loop):
-    """hair, coat, sash. c['wind']: speed of the air against him in m/s"""
-    t, F = S.t, S.F; T = span(t, loop); n1 = max(1, round(T / 2.6)); q = lambda n, ph=0., a=1.: a * np.sin(2 * np.pi * n * t / T + ph); gust = np.stack([q(n1, .3, .35) + q(2 * n1, 1.1, .2), q(n1, 1.7, .35), 0 * t], 1) * np.broadcast_to(np.asarray(c.get('air', 1.), float), (F,))[:, None]; w = gust + (0 if c.get('wind') is None else np.broadcast_to(c['wind'], (F, 3)))
-    cloth(S, [[f'HairTail_{i + 1}' for i in range(6)]], [v3(0, 1, 0)], k=(260., 60., 14., 5., 2., 1.), c=(12., 6., 2.4, 1.2, .8, .6), drag=(3.2, 3.6, 4., 4.4, 4.8, 5.), g=8., loop=loop, wind=w, caps=BACKCAPS, sheet=False, floor=.02, inner=.3, hang=0., push=.012, soft=.6, fps=FPS, bend=(600., 420., 300., 220., 170., 140.), limit=(46., 26., 22., 20., 20., 20.))
-    for s in 'LR': chain(S, [f'Bangs_{i}_{s}' for i in (1, 2)], (190., 110.), (13., 8.), 22, loop=loop, wind=w * 2.2, fps=FPS)
+    """coat and sash. c['wind']: speed of the air against him in m/s"""
+    F = S.F; w, en = air(S, c, loop)
+    S.coat = []
     for i, p in enumerate(G.PANEL):
-        n = len(p['ch']); K = p['K']; ch = [[R.COAT[i][j].format(k + 1) for k in range(K)] for j in range(n)]; ou = [v3(np.sin(np.radians(a)), -np.cos(np.radians(a)), 0) for a in p['ch']]; cloth(S, ch, ou, k=(40., 14., 6., 3.)[:K], c=(5., 2.4, 1.4, 1.)[:K], drag=(1.5, 1.8, 2.1, 2.4)[:K], loop=loop, wind=w, caps=LEGCAPS, floor=.02, inner=(.015, .035, .06, .09)[:K], hang=.55, push=.012, soft=.7, fps=FPS, bend=(60., 45., 35., 30.)[:K], limit=(100., 50., 34., 30.)[:K], fat=.014)
+        n = len(p['ch']); K = p['K']; ch = [[R.COAT[i][j].format(k + 1) for k in range(K)] for j in range(n)]; ou = [v3(np.sin(np.radians(a)), -np.cos(np.radians(a)), 0) for a in p['ch']]; S.coat += [skin_of(S, ch, ou, cloth(S, ch, ou, k=(40., 14., 6., 3.)[:K], c=(5., 2.4, 1.4, 1.)[:K], drag=(1.5, 1.8, 2.1, 2.4)[:K], loop=loop, wind=w, caps=LEGCAPS + (FOOTCAPS if c.get('kneel') else []), inner=(.015, .035, .06, .09)[:K], soft=.7, **{'hang': .55, 'push': .02, 'its': 8, 'limit': (100., 50., 34., 30.), 'floor': .02, **c.get('coat', {}), **c.get('drape', {})}, fps=FPS, bend=(60., 45., 35., 30.)[:K], fat=.014, align=1., clear=(.045, .9), ends=en, over=dict(who='rovan', mend=c.get('mend', False), on=c.get('lay', 1.))))]
+    S.coat = np.concatenate(S.coat, 1)
     for j in (0, 1): cloth(S, [[f'Sash{"AB"[j]}_{k + 1}' for k in range(R.NS[j])]], [nrm(v3(-.75, -.65, 0))], k=(24., 6., 3.), c=(3.4, 2., 1.4), drag=(2., 2.6, 3.), loop=loop, wind=w, caps=[(a, b, d, e + .022, f + .02, 1) for a, b, d, e, f in LEGCAPS], sheet=False, floor=.02, inner=(.02, .04, .06), hang=.6, push=.012, soft=.6, fps=FPS, bend=(60., 40., 35.), limit=(80., 40., 36.))
+
+
+HANDR = np.array([.055, .045, .026, .026, .018, .018, .018, .020])
+
+
+def hand_pts(S, sd):
+    """places on the forearm and the hand that must stay in front of the coat (see HANDR)"""
+    h, e = S.X[:, IX[sd + 'Hand']], S.X[:, IX[sd + 'LowerArm']]; return np.stack([e + (h - e) * .72, e + (h - e) * .94] + [S.X[:, IX[sd + b]] for b in ('IndexProximal', 'LittleProximal', 'IndexDistal', 'MiddleDistal', 'LittleDistal', 'ThumbDistal')], 1)
+
+
+def nudge(S, ends, held):
+    """near the bent ends of a clip the free hand once more goes round the coat; the first and the last frame stay"""
+    F = S.F; u = np.arange(F); on = np.zeros(F)
+    for q, e in zip(ends, (0, F - 1)):
+        if q: d = abs(u - e); on = np.maximum(on, (1 - smooth(9, 15, d)) * smooth(0, 2.5, d))
+    o = cover.ward(S, 'rovan', hand_pts(S, 'Left'), HANDR, h=3) * (on * (1 - held))[:, None]
+    if not o.any(): return S
+    a, b, h = (IX['Left' + n] for n in ('UpperArm', 'LowerArm', 'Hand')); s0, e0, w0 = S.X[:, a].copy(), S.X[:, b].copy(), S.X[:, h].copy(); l1, l2 = np.linalg.norm(e0 - s0, axis=1), np.linalg.norm(w0 - e0, axis=1); v = w0 + o - s0; d = np.minimum(np.linalg.norm(v, axis=1), (l1 + l2) * .995); n = nrm(v); x = (l1 * l1 + d * d - l2 * l2) / (2 * d); q = e0 - s0; q = nrm(q - n * (q * n).sum(1)[:, None])
+    e1 = s0 + n * x[:, None] + q * np.sqrt(np.maximum(l1 * l1 - x * x, 1e-9))[:, None]; w1 = s0 + n * d[:, None]; R1, R2 = between(nrm(e0 - s0), nrm(e1 - s0)), between(nrm(w0 - e0), nrm(w1 - e1)); R3 = np.tile(np.eye(3), (F, 1, 1)); grp = np.full(SK.n, -1)
+    for i, p_ in enumerate(SK.par):                                                                 # what hangs on the upper arm, the forearm, the hand
+        if i in CB: continue
+        grp[i] = {a: 0, b: 1, h: 2}.get(i, grp[p_] if p_ >= 0 else -1)
+    for i in np.where(grp >= 0)[0]:
+        R, x0, x1 = ((R1, s0, s0), (R2, e0, e1), (R3, w0, w1))[grp[i]]; S.X[:, i] = x1 + mv(R, S.X[:, i] - x0); S.D[:, i] = R @ S.D[:, i]
+    return S
+
+
+def aside(S, c, q, X, Rw, loop):
+    """hands (and the shaft in the fist, if c['aside'] is 2) pass in front of the coat, not behind it. returns the place of the scythe"""
+    how = c.get('aside', 1); F = S.F; g = {sd: np.broadcast_to(np.asarray(q[sd].get('grip', 1.), float), (F,)) for sd in q}
+    def again(sd): tool = q[sd].get('tool'); tool = tool(S, X, Rw) if callable(tool) else tool; PN.oblique = q[sd].get('oblique', 30.); PN.hand(S, sd, q[sd], (X, Rw) if tool is None else tool)
+    if how == 2:
+        z = np.asarray(q['Right'].get('z', CARRY_H)); at = X + Rw[..., 2] * np.broadcast_to(z, (F,))[:, None]; P = np.concatenate([hand_pts(S, 'Right')[:, 1:], at[:, None] + Rw[..., 2][:, None] * np.linspace(-.40, .50, 10)[None, :, None], np.where((g['Left'] > .95)[:, None, None], hand_pts(S, 'Left')[:, 2:], 99.)], 1); o = cover.ward(S, 'rovan', P, np.r_[HANDR[1:], np.full(10, .024), HANDR[2:]], loop=loop)
+        if o.any():
+            X = X + o * g['Right'][:, None]; put(S, 'Scythe', X, Rw)
+            for sd in ('Right', 'Left'): again(sd)
+    for _ in range(2 if how else 0):
+        o = cover.ward(S, 'rovan', hand_pts(S, 'Left'), HANDR, loop=loop) * (1 - g['Left'])[:, None]
+        if not o.any(): break
+        q['Left']['shift'] = q['Left'].get('shift', 0.) + o; again('Left')
+    return X
 
 
 def solve(t, c, loop=False):
@@ -64,7 +174,7 @@ def solve(t, c, loop=False):
         if sd == c.get('master', 'Right'): X = X + sh * np.broadcast_to(np.asarray(c.get('stick', 1. if tool is None else 0.), float), (S.F,))[:, None]
     put(S, 'Scythe', X, Rw)
     for sd, _ in SIDES: PN.leg(S, sd, c.get('feet', {}).get(sd, {}))
-    links(S, c, X, Rw, loop); followers(S, c, loop); S.rest(); S.weapon = (X, Rw); return S
+    followers(S, c, loop); X = aside(S, c, q, X, Rw, loop); locks(S, c, loop); links(S, c, X, Rw, loop); S.rest(); S.weapon = (X, Rw); return S
 
 
 # ---------------------------------------------------------------- standing
@@ -112,7 +222,7 @@ C_END = (.78, 1.42, 2.10, 3.12, 5.0)                                            
 def combo():
     """1 diagonal from the right shoulder to the left hip, 2 back across, 3 up from the ground, 4 a full turn with the scythe at arm's length, 5 down from above into the ground, then home to the shoulder.
     both fists stay near the end of the shaft, so the weight of the blade pulls the scythe outwards; wx is the way of the right fist in the space of the chest"""
-    T = C_END[-1]; t = ts(T); c = Ctl(fit=1, slide=.8, fist=1); c['chain'] = keys(t, [(0, 1.22), (.10, 1.18), (.30, .86), (4.30, .86), (4.62, 1.15), (T, 1.22)])
+    T = C_END[-1]; t = ts(T); c = Ctl(fit=1, slide=.8, fist=1); c['chain'] = keys(t, [(0, 1.22), (.10, 1.18), (.32, .58), (1.42, .58), (1.62, .86), (1.90, .86), (2.10, .58), (4.26, .58), (4.62, 1.15), (T, 1.22)])
     H, P, SP, LK = tuple(HROT0), tuple(HIP0), tuple(SP0), tuple(LOOK0)
     c.update(tr(t, pos=[(0, P), (.14, (-.045, .070, -.090)), (.27, (-.060, .100, -.130)), (.34, (-.02, .03, -.170)), (.42, (.035, -.090, -.215)), (.54, (.050, -.120, -.225)), (.78, (.040, -.090, -.200)),
                         (.92, (.050, -.050, -.190)), (1.04, (.0, -.030, -.195)), (1.16, (-.050, .015, -.190)), (1.42, (-.060, .045, -.200)),
@@ -124,19 +234,19 @@ def combo():
                            (1.57, (14, -42, 4)), (1.70, (3, -12, -2)), (1.81, (-7, 12, -4)), (1.92, (-7, 14, -4)), (2.10, (-4, 4, -2)),
                            (2.28, (4, -48, 4)), (2.40, (8, 8, 0)), (2.52, (8, 128, 0)), (2.66, (7, 260, 0)), (2.80, (9, 368, -3)), (2.92, (11, 386, -6)), (3.12, (9, 386, -5)),
                            (3.28, (4, 366, 0)), (3.42, (-8, 352, 0)), (3.52, (-12, 350, 0)), (3.60, (8, 353, 0)), (3.68, (20, 354, 0)), (4.04, (19, 354, 0)), (4.30, (12, 346, 1)), (4.62, (4, 338, 2)), (T, H + v3(0, 360, 0))],
-                     spine=[(0, SP), (.14, (0, -14, -4)), (.29, (-9, -24, -8)), (.40, (14, 2, 6)), (.50, (20, 17, 11)), (.62, (20, 20, 10)), (.78, (16, 18, 8)),
+                     spine=[(0, SP), (.14, (0, -14, -4)), (.29, (-9, -24, -8)), (.40, (14, 3, 6)), (.50, (20, 22, 11)), (.62, (20, 28, 10)), (.78, (16, 27, 8)),
                             (.95, (10, 26, 5)), (1.05, (9, 6, 0)), (1.16, (8, -18, -7)), (1.26, (9, -23, -8)), (1.42, (10, -22, -8)),
                             (1.58, (24, -22, -11)), (1.72, (0, -6, 0)), (1.83, (-22, 13, 6)), (1.94, (-19, 14, 6)), (2.10, (-12, 8, 3)),
                             (2.30, (4, -26, -6)), (2.44, (10, -26, -4)), (2.66, (10, -12, 0)), (2.80, (10, 10, 5)), (2.92, (13, 25, 8)), (3.12, (11, 23, 7)),
                             (3.28, (2, 10, 2)), (3.42, (-24, 2, 0)), (3.53, (-30, 0, 0)), (3.60, (10, 0, 0)), (3.68, (34, 0, 0)), (4.04, (32, 0, 0)), (4.30, (16, 4, -1)), (4.62, (3, 8, -4)), (T, SP)],
                      look=[(0, LK), (.28, (4, 0, 0)), (.52, (8, 4, 0)), (.78, (4, 2, 0)), (1.42, (6, -4, 0)), (1.82, (-6, 2, 0)), (2.10, (0, 0, 0)), (2.90, (4, 0, 0)), (3.44, (8, 0, 0)), (3.68, (16, 0, 0)), (4.02, (14, 0, 0)), (4.5, (4, 0, 2)), (T, LK)],
                      gaze=[(0, 1), (2.36, 1), (2.46, .15), (2.68, .15), (2.82, 1), (T, 1)]))
-    s1 = sweep([(.28, -182, 34), (.33, -164, 32), (.385, -84, 12), (.435, 14, -14), (.485, 72, -24), (.56, 102, -26), (.64, 109, -26), (.78, 112, -25)])
+    s1 = sweep([(.28, -182, 34), (.33, -164, 32), (.385, -84, 12), (.435, 14, -14), (.485, 72, -24), (.56, 99, -26), (.64, 104, -26), (.78, 106, -25)])
     s2 = sweep([(.93, 126, 4), (.98, 108, 4), (1.04, 22, 0), (1.10, -70, -2), (1.16, -112, -2), (1.25, -126, -3), (1.42, -130, -5)])
     s3 = sweep([(1.58, -166, -20), (1.63, -148, -27), (1.695, -62, -26), (1.755, 14, 8), (1.82, 64, 44), (1.90, 90, 56), (2.10, 94, 58)])
     s4 = sweep([(2.30, -180, 10), (2.38, -150, 8), (2.46, -42, 0), (2.56, 86, -5), (2.66, 206, -7), (2.76, 334, -7), (2.84, 424, -8), (2.94, 466, -10), (3.12, 470, -12)])
     s5 = swing(v3(1, 0, 0), (0, .93, .36), None, [(3.42, -8), (3.51, 0), (3.55, 34), (3.60, 116), (3.64, 150), (3.70, 148), (4.02, 147)]); R0 = pyr(H) @ pyr(np.array(SP)) @ CARRY_R
-    R_ = [(0, R0), (.13, frame_((-.10, .80, .60), (-.60, -.55, .55)))] + s1 + [(.86, frame_(aim(120, -14), (.05, .10, .98)))] + s2 + [(1.50, frame_(aim(-146, -14), (-.10, .10, -.95)))] + s3 + [(2.20, frame_(aim(132, 72), (-.75, .55, .1)))] + s4 + [(3.26, frame_((.62, .52, .58), (.40, .30, -.87))), (3.35, frame_((.18, .80, .57), (.10, -.55, .83)))] + s5 + [(4.18, frame_((-.02, -.92, .39), (0, -.39, -.92))), (4.36, frame_((-.07, -.60, .80), (.0, -.80, -.60))), (4.54, frame_((-.12, .10, .98), (.10, -.99, .10))), (T, R0)]
+    R_ = [(0, R0), (.13, frame_((-.10, .80, .60), (-.60, -.55, .55)))] + s1 + [(.86, frame_(aim(117, -14), (.05, .10, .98)))] + s2 + [(1.50, frame_(aim(-146, -14), (-.10, .10, -.95)))] + s3 + [(2.20, frame_(aim(132, 72), (-.75, .55, .1)))] + s4 + [(3.26, frame_((.62, .52, .58), (.40, .30, -.87))), (3.35, frame_((.18, .80, .57), (.10, -.55, .83)))] + s5 + [(4.18, frame_((-.02, -.92, .39), (0, -.39, -.92))), (4.36, frame_((-.07, -.60, .80), (.0, -.80, -.60))), (4.54, frame_((-.12, .10, .98), (.10, -.99, .10))), (T, R0)]
     c['wr'] = qkeys(t, R_); c['carry'] = keys(t, [(0, 1), (.03, 1), (.19, 0), (4.62, 0), (4.90, 1), (T, 1)]); c['wc'] = 1.; ph = (-.165, -.27, 1.42)
     c['wx'] = keys(t, [(0, ph), (.14, (-.27, -.24, 1.46)), (.28, (-.33, -.20, 1.50)), (.33, (-.32, -.32, 1.47)), (.385, (-.18, -.49, 1.36)), (.435, (.0, -.53, 1.22)), (.50, (.14, -.46, 1.10)), (.62, (.18, -.40, 1.06)), (.78, (.16, -.38, 1.08)),
                        (.93, (.14, -.40, 1.18)), (.98, (.12, -.46, 1.20)), (1.04, (-.04, -.53, 1.22)), (1.10, (-.26, -.50, 1.22)), (1.17, (-.38, -.43, 1.18)), (1.26, (-.40, -.40, 1.16)), (1.42, (-.38, -.38, 1.14)),
@@ -145,7 +255,7 @@ def combo():
                        (3.28, (.0, -.36, 1.58)), (3.40, (-.09, -.24, 1.86)), (3.51, (-.10, -.18, 1.92)), (3.57, (-.10, -.44, 1.76)), (3.64, (-.09, -.51, 1.32)), (4.02, (-.09, -.51, 1.30)), (4.18, (-.12, -.50, 1.32)), (4.36, (-.20, -.45, 1.34)), (4.54, (-.22, -.36, 1.32)), (4.72, (-.18, -.29, 1.40)), (T, ph)])
     c['dig'] = keys(t, [(0, .03), (3.58, .03), (3.64, -.13), (4.04, -.13), (4.20, .03), (T, .03)])
     c['right'] = dict(z=keys(t, [(0, CARRY_H), (.06, CARRY_H), (.26, -.40), (.36, -.50), (.46, -.56), (.78, -.50), (.95, -.46), (1.06, -.56), (1.42, -.50), (1.58, -.42), (1.72, -.56), (2.10, -.50), (2.32, -.44), (2.52, -.56), (3.12, -.52), (3.42, -.40), (3.52, -.44), (3.64, -.57), (4.02, -.57), (T, CARRY_H)]), grip=1., pole=keys(t, [(0, (-.15, .1, -.2)), (.28, (-.3, .3, .25)), (.45, (0, 0, 0)), (T, (-.15, .1, -.2))]))
-    gl = keys(t, [(0, 0), (.06, 0), (.20, 1), (4.34, 1), (4.52, 0), (T, 0)]); c['left'] = dict(z=keys(t, [(0, -.80), (.28, -.74), (.46, -.78), (.78, -.74), (1.06, -.79), (1.42, -.76), (1.58, -.72), (1.72, -.79), (2.10, -.74), (2.52, -.79), (3.12, -.76), (3.42, -.70), (3.64, -.80), (T, -.80)]), grip=gl, at=keys(t, [(0, HANGL), (4.34, (.24, -.34, 1.20)), (4.75, (.31, -.10, 1.02)), (T, HANGL)]), fd=keys(t, [(0, FDL), (4.34, (-.2, -.7, -.5)), (T, FDL)]), pl=PLL, curl=np.stack([np.full(len(t), 16. + 5 * j) for j in range(4)], 1))
+    gl = keys(t, [(0, 0), (.06, 0), (.20, 1), (1.38, 1), (1.50, 0), (1.88, 0), (2.06, 1), (4.34, 1), (4.52, 0), (T, 0)]); c['left'] = dict(z=keys(t, [(0, -.80), (.28, -.74), (.46, -.78), (.78, -.74), (1.06, -.79), (1.42, -.76), (1.58, -.74), (1.90, -.77), (2.10, -.74), (2.52, -.79), (3.12, -.76), (3.42, -.70), (3.64, -.80), (T, -.80)]), grip=gl, at=keys(t, [(0, HANGL), (.4, HANGL), (1.40, (-.06, -.44, 1.18)), (1.50, (.10, -.47, 1.16)), (1.61, (.27, -.45, 1.17)), (1.71, (.49, -.27, 1.24)), (1.80, (.60, -.04, 1.30)), (1.87, (.55, -.13, 1.30)), (1.97, (.30, -.38, 1.28)), (2.07, (.12, -.42, 1.33)), (3.0, (.24, -.34, 1.20)), (4.34, (.24, -.34, 1.20)), (4.75, (.31, -.10, 1.02)), (T, HANGL)]), fd=keys(t, [(0, FDL), (.4, FDL), (1.40, (-.6, -.75, -.15)), (1.50, (-.45, -.85, -.05)), (1.61, (.05, -.98, .10)), (1.71, (.70, -.68, .15)), (1.80, (.98, .05, .12)), (1.87, (.92, -.35, .12)), (1.97, (.05, -.98, .15)), (2.07, (-.5, -.8, .2)), (3.0, (-.2, -.7, -.5)), (4.34, (-.2, -.7, -.5)), (T, FDL)]), pl=keys(t, [(0, PLL), (.4, PLL), (1.40, (-.75, .1, .65)), (1.48, (-.97, .1, .1)), (1.58, (-.65, 0, -.75)), (1.68, (-.1, -.1, -1.)), (1.78, (.0, -.35, -.93)), (1.87, (-.35, -.20, -.90)), (1.95, (-.86, -.1, -.45)), (2.04, (-.95, -.05, .30)), (3.0, PLL), (T, PLL)]), curl=np.stack([keys(t, [(0, 16. + 5 * j), (1.40, 40. + 4 * j), (1.52, 20. + 5 * j), (1.70, 5. + 3 * j), (1.86, 6. + 3 * j), (2.0, 34. + 5 * j), (3.0, 16. + 5 * j), (T, 16. + 5 * j)]) for j in range(4)], 1))
     ft = Feet(PN, t, dict(Left=(ST_L, YL), Right=(ST_R, YR))); L0, R_0 = ft.ball('Left'), ft.ball('Right')
     ft.step('Right', .03, .20, ankle=(-.195, .330, 0), yaw=-54, lift=.05, land=14, off=20); ft.step('Left', .25, .39, ankle=(.155, -.400, 0), yaw=12, lift=.07); ft.pivot('Right', .29, .44, -22, 22); ft.heel('Right', (.44, 26), (.56, 34), (.78, 28), (.96, 0))
     ft.pivot('Right', .98, 1.16, -58, 6); ft.pivot('Left', .98, 1.16, -16, 9)
@@ -153,7 +263,7 @@ def combo():
     ft.pivot('Left', 2.38, 2.55, 128, 14); ft.step('Right', 2.36, 2.56, ankle=(-.01, -.330, 0), yaw=170, lift=.11, land=12); ft.pivot('Right', 2.58, 2.78, 314, 14); ft.step('Left', 2.60, 2.80, ankle=(.150, -.390, 0), yaw=370, lift=.11, land=8); ft.step('Right', 2.82, 2.99, ankle=(-.190, .330, 0), yaw=318, lift=.06, land=14); ft.heel('Right', (2.99, 14), (3.12, 10), (3.22, 0))
     ft.step('Left', 3.12, 3.26, ankle=(.130, -.230, 0), yaw=362, lift=.05); ft.heel('Right', (3.24, 0), (3.36, 34)); ft.step('Left', 3.41, 3.63, ankle=(.150, -.430, 0), yaw=364, lift=.20, land=-8, off=46); ft.step('Right', 3.39, 3.61, ankle=(-.175, .360, 0), yaw=326, lift=.20, land=26, off=50)
     ft.heel('Right', (3.63, 28), (3.72, 40), (4.04, 38), (4.24, 10), (4.32, 0)); ft.step('Left', 4.34, 4.54, ankle=ST_L, yaw=360 + YL, lift=.05); ft.step('Right', 4.52, 4.70, ankle=ST_R, yaw=360 + YR, lift=.05, land=8)
-    c['feet'] = ft.out(); c.ft = ft; return t, c, False
+    c['lay'] = 1 - smooth(3.12, 3.30, t) + smooth(3.85, 4.10, t); c['feet'] = ft.out(); c.ft = ft; return t, c, False
 
 
 # ---------------------------------------------------------------- short clips built from the idle pose
@@ -183,7 +293,7 @@ TRAIL_R = frame_((-.30, .86, .40), (-.35, -.25, -.90)); TRAIL_X = (-.38, .04, 1.
 
 def jump_start():
     """crouch, push off (the feet leave the ground at 0.22 s), knees come up"""
-    T = .46; t = ts(T); c = base(t, pos=[(0, None), (.14, (-.01, -.02, -.29)), (.22, (.0, -.05, .035)), (.30, (.0, -.045, .03)), (T, (0, -.02, .0))], hips=[(0, None), (.14, (20, -24, 2)), (.22, (6, -18, 0)), (.32, (2, -14, 0)), (T, (7, -14, 0))], spine=[(0, None), (.15, (22, 6, -4)), (.23, (-10, 2, 0)), (.33, (-4, 4, 0)), (T, (7, 6, 0))], look=[(0, None), (.14, (4, 0, 0)), (.24, (-12, 0, 0)), (T, (2, 0, 0))], wind=np.stack([0 * t, 0 * t, -4.2 * smooth(.2, .3, t)], 1))
+    T = .46; t = ts(T); c = base(t, chain=keys(t, [(0, 1.22), (.12, 1.22), (.32, .92), (T, .92)]), pos=[(0, None), (.14, (-.01, -.02, -.29)), (.22, (.0, -.05, .035)), (.30, (.0, -.045, .03)), (T, (0, -.02, .0))], hips=[(0, None), (.14, (20, -24, 2)), (.22, (6, -18, 0)), (.32, (2, -14, 0)), (T, (7, -14, 0))], spine=[(0, None), (.15, (22, 6, -4)), (.23, (-10, 2, 0)), (.33, (-4, 4, 0)), (T, (7, 6, 0))], look=[(0, None), (.14, (4, 0, 0)), (.24, (-12, 0, 0)), (T, (2, 0, 0))], wind=np.stack([0 * t, 0 * t, -4.2 * smooth(.2, .3, t)], 1))
     wp(t, c, [(0, None, None), (.12, None, None), (.30, (-.36, -.05, 1.24), frame_((-.36, .74, .56), (-.35, -.35, -.75))), (T, TRAIL_X, TRAIL_R)], [(0, 1), (.10, 1), (.24, 0), (T, 0)]); c['right'] = rh(t, [(0, CARRY_H), (.11, CARRY_H), (.32, .0), (T, .02)])
     c['left'] = lh(t, [(0,), (.14, (.36, .16, 1.02), (.1, .35, -.9), None, FIST), (.25, (.40, -.34, 1.36), (.25, -.85, .35), (-.5, .1, -.85), REL), (T, (.55, -.22, 1.24), (.75, -.55, -.10), (0, -.1, -1), OPEN)])
     ft = Feet(PN, t, dict(Left=(ST_L, YL), Right=(ST_R, YR))); a, b = ft.ball('Left'), ft.ball('Right'); ft.heel('Left', (.12, 0), (.22, 48)); ft.heel('Right', (.10, 0), (.22, 50)); ft.fly('Left', (.22, a[0], a[1], 0, 48), (.34, .13, -.22, .17, 34), (T, .13, -.27, .27, 16)); ft.fly('Right', (.22, b[0], b[1], 0, 50, YR), (.34, -.19, .14, .15, 62, -30), (T, -.15, .10, .20, 52, -18)); c['feet'] = ft.out(); c.ft = ft; return t, c, False
@@ -191,7 +301,7 @@ def jump_start():
 
 def jump_air():
     """in the air: knees drawn up, coat and hair stream upwards, the scythe drags behind"""
-    T = 1.; t = tm(T); o = lambda ph=0., n=1: Z0(sn(t, T, n, ph)); z = 0 * t; c = base(t, wind=np.stack([.8 * sn(t, T, 2), .5 + z, 6.2 + .8 * sn(t, T, 3, 1.)], 1)); c['pos'] = v3(0, -.02, .0) + np.stack([.006 * o(1), z, .010 * o()], 1); c['hips'] = v3(7, -14, 0) + np.stack([1.6 * o(.5), 1.5 * o(1.2), 1.4 * o()], 1); c['spine'] = v3(7, 6, 0) + np.stack([1.6 * o(1.4), -1.5 * o(.6), -1.6 * o(.4)], 1); c['look'] = v3(2, 0, 0) + np.stack([2.2 * o(.3), z, z], 1)
+    T = 1.; t = tm(T); o = lambda ph=0., n=1: Z0(sn(t, T, n, ph)); z = 0 * t; c = base(t, chain=.92, wind=np.stack([.8 * sn(t, T, 2), .5 + z, 6.2 + .8 * sn(t, T, 3, 1.)], 1)); c['pos'] = v3(0, -.02, .0) + np.stack([.006 * o(1), z, .010 * o()], 1); c['hips'] = v3(7, -14, 0) + np.stack([1.6 * o(.5), 1.5 * o(1.2), 1.4 * o()], 1); c['spine'] = v3(7, 6, 0) + np.stack([1.6 * o(1.4), -1.5 * o(.6), -1.6 * o(.4)], 1); c['look'] = v3(2, 0, 0) + np.stack([2.2 * o(.3), z, z], 1)
     c['wx'] = v3(*TRAIL_X) + np.stack([.008 * o(), z, .014 * o(.8)], 1); c['wr'] = rot((1., 0, 0), np.radians(2.6 * o(.3))) @ TRAIL_R; c['carry'] = 0.; c['right'] = dict(z=.02, pole=v3(-.15, .1, -.2)); c['left'] = dict(at=v3(.55, -.22, 1.24) + np.stack([.014 * o(.4), .02 * o(1.6), .030 * o(.2)], 1), fd=v3(.75, -.55, -.10) + np.stack([z, z, .10 * o(-.4)], 1), pl=v3(0, -.1, -1), curl=np.stack([OPEN[j] + 4 * o(-.5 * j, 2) for j in range(4)], 1), grip=0.)
     q = dict(Left=((.13, -.27, .27), 16., YL), Right=((-.15, .10, .20), 52., -18.)); c['feet'] = {}
     for sd, (p, a, y) in q.items(): m = 1 if sd == 'Left' else -1; c['feet'][sd] = dict(at=v3(*p) - mv(rz(y), PN.P(sd + 'Toes') * (1, 1, 0) - PN.foot0[sd]) + np.stack([z, .018 * o(.9 * m), .014 * o(.4 + m)], 1), yaw=y, pitch=a + 3 * o(m))
@@ -200,10 +310,10 @@ def jump_air():
 
 def land():
     """touches the ground at frame 0, sinks deep, stands up and lays the scythe back on the shoulder"""
-    T = .72; t = ts(T); c = base(t, pos=[(0, (0, -.03, -.03)), (.045, (0, -.04, -.12)), (.13, (.0, -.05, -.345)), (.22, (.0, -.05, -.335)), (.48, (-.02, .0, -.10)), (.62, (-.022, .018, -.045)), (T, None)], hips=[(0, (5, -16, 0)), (.13, (21, -22, 1)), (.24, (20, -24, 2)), (.5, (4, -25, 3)), (T, None)], spine=[(0, (4, 6, 0)), (.05, (2, 6, 0)), (.15, (27, 6, -2)), (.24, (25, 8, -3)), (.5, (2, 9, -5)), (T, None)], look=[(0, (10, 0, 0)), (.14, (14, 0, 0)), (.26, (4, 0, 0)), (T, None)], wind=np.stack([0 * t, 0 * t, 6.0 * smooth(.08, 0, t)], 1))
+    T = .72; t = ts(T); c = base(t, chain=keys(t, [(0, .92), (.05, .92), (.40, 1.22), (T, 1.22)]), pos=[(0, (0, -.03, -.03)), (.045, (0, -.04, -.12)), (.13, (.0, -.05, -.345)), (.22, (.0, -.05, -.335)), (.48, (-.02, .0, -.10)), (.62, (-.022, .018, -.045)), (T, None)], hips=[(0, (5, -16, 0)), (.13, (21, -22, 1)), (.24, (20, -24, 2)), (.5, (4, -25, 3)), (T, None)], spine=[(0, (4, 6, 0)), (.05, (2, 6, 0)), (.15, (27, 6, -2)), (.24, (25, 8, -3)), (.5, (2, 9, -5)), (T, None)], look=[(0, (10, 0, 0)), (.14, (14, 0, 0)), (.26, (4, 0, 0)), (T, None)], wind=np.stack([0 * t, 0 * t, 6.0 * smooth(.08, 0, t)], 1))
     wp(t, c, [(0, TRAIL_X, TRAIL_R), (.03, TRAIL_X, TRAIL_R), (.15, (-.40, -.02, 1.12), frame_((-.34, .86, .38), (-.88, -.30, -.20))), (.26, (-.38, -.08, 1.15), frame_((-.36, .82, .45), (-.84, -.26, -.30))), (.40, (-.30, -.18, 1.32), frame_((-.26, .76, .60), (-.20, -.62, .66))), (.52, (-.24, -.22, 1.42), frame_((-.12, .74, .66), (.62, -.50, .52))), (.66, None, None), (T, None, None)], [(0, 0), (.42, 0), (.66, 1), (T, 1)]); c['right'] = rh(t, [(0, .02), (.24, .0), (.56, CARRY_H), (T, CARRY_H)]); c['dig'] = .04
     c['left'] = lh(t, [(0, (.52, -.20, 1.34), (.7, -.5, .2), (0, -.1, -1), OPEN), (.06, (.50, -.24, 1.40), (.65, -.55, .35), (0, -.1, -1), OPEN), (.17, (.30, -.44, 1.00), (.15, -.70, -.68), (-.1, .55, -.8), OPEN), (.27, (.30, -.40, 1.00), (.12, -.62, -.75), (-.3, .4, -.8), REL), (.60, (.30, -.08, .99)), (T,)])
-    ft = Feet(PN, t, dict(Left=((.150, -.215, 0), YL), Right=((-.180, .235, 0), -40))); ft.heel('Left', (0, 24), (.05, 0)); ft.heel('Right', (0, 34), (.06, 8), (.13, 12), (.26, 10), (.36, 0)); ft.step('Left', .38, .52, ankle=ST_L, yaw=YL, lift=.03, off=14, land=-3); ft.step('Right', .50, .64, ankle=ST_R, yaw=YR, lift=.03, off=16, land=3); c['feet'] = ft.out(); c.ft = ft; return t, c, False
+    ft = Feet(PN, t, dict(Left=((.150, -.215, 0), YL), Right=((-.180, .235, 0), -40))); ft.heel('Left', (0, 24), (.05, 0)); ft.heel('Right', (0, 34), (.06, 8), (.13, 12), (.26, 10), (.36, 0)); ft.step('Left', .38, .52, ankle=ST_L, yaw=YL, lift=.03, off=14, land=-3); ft.step('Right', .50, .64, ankle=ST_R, yaw=YR, lift=.03, off=16, land=3); c['feet'] = ft.out(); c.ft = ft; c['lay'] = 0.; return t, c, False
 
 
 # ---------------------------------------------------------------- dashes: the way of the body is given back as a table, the feet push off and land without sliding
@@ -222,8 +332,8 @@ def dash(name, T, dist, dr, prof, body, lead, plant):
 def dash_forward():
     def body(t): return dict(pos=[(0, None), (.07, (-.01, -.05, -.20)), (.17, (.0, -.06, -.150)), (.27, (.0, -.05, -.14)), (.36, (.0, .03, -.225)), (.46, (-.01, .03, -.15)), (.62, None)], hips=[(0, None), (.07, (20, -26, 2)), (.17, (30, -20, 0)), (.27, (24, -16, 0)), (.37, (4, -24, 2)), (.48, (2, -26, 3)), (.62, None)], spine=[(0, None), (.07, (18, 8, -3)), (.18, (14, 12, 0)), (.28, (14, 12, 0)), (.39, (14, 4, -2)), (.50, (4, 7, -4)), (.62, None)], look=[(0, None), (.1, (6, 0, 0)), (.3, (4, 0, 0)), (.62, None)])
     t, c, l = dash('Dash_Forward', .62, 2.6, (0, -1, 0), [(0, 0), (.05, .02), (.10, .13), (.18, .44), (.27, .78), (.35, .94), (.43, 1.), (.62, 1.)], body, 'Left', dict(Left=(.05, .30, [(.12, .13, -.40, .10, 22), (.21, .13, -.50, .13, -4)], 24, -14, (0, 0, 0)), Right=(1 / 12, .40, [(.16, -.17, .50, .15, 78), (.28, -.18, .34, .13, 44)], 54, 10, (0, 0, 0))))
-    wp(t, c, [(0, None, None), (.03, None, None), (.14, (-.34, .02, 1.16), frame_((-.30, .86, .42), (-.62, -.10, -.75))), (.28, (-.36, .06, 1.06), frame_((-.26, .95, .16), (-.66, -.10, -.70))), (.38, (-.34, -.12, 1.10), frame_((-.36, .88, .28), (-.60, -.15, -.75))), (.50, (-.27, -.22, 1.38), frame_((-.16, .72, .68), (.30, -.62, .72))), (.60, None, None), (.62, None, None)], [(0, 1), (.02, 1), (.13, 0), (.44, 0), (.59, 1), (.62, 1)]); c['right'] = rh(t, [(0, CARRY_H), (.03, CARRY_H), (.16, .02), (.40, .0), (.57, CARRY_H), (.62, CARRY_H)])
-    c['left'] = lh(t, [(0,), (.08, (.34, -.30, 1.14), (.0, -.85, -.2), None, FIST), (.18, (.40, .22, 1.10), (.15, .75, -.55), (-.7, -.2, -.5), REL), (.29, (.42, .20, 1.14), (.2, .7, -.5), (-.7, -.2, -.5), REL), (.38, (.40, -.36, 1.18), (.2, -.85, -.1), (-.6, 0, -.7), OPEN), (.62,)]); c['dig'] = .04; return t, c, l
+    wp(t, c, [(0, None, None), (.01, None, None), (.20, (-.35, .03, 1.12), frame_((-.29, .89, .33), (-.63, -.10, -.74))), (.28, (-.36, .06, 1.06), frame_((-.26, .95, .16), (-.66, -.10, -.70))), (.38, (-.34, -.12, 1.10), frame_((-.36, .88, .28), (-.60, -.15, -.75))), (.59, None, None), (.62, None, None)], [(0, 1), (.02, 1), (.17, 0), (.41, 0), (.59, 1), (.62, 1)]); c['right'] = rh(t, [(0, CARRY_H), (.03, CARRY_H), (.20, .02), (.40, .0), (.57, CARRY_H), (.62, CARRY_H)])
+    c['left'] = lh(t, [(0,), (.08, (.34, -.30, 1.14), (.0, -.85, -.2), None, FIST), (.18, (.40, .22, 1.10), (.15, .75, -.55), (-.7, -.2, -.5), REL), (.29, (.42, .20, 1.14), (.2, .7, -.5), (-.7, -.2, -.5), REL), (.38, (.40, -.36, 1.18), (.2, -.85, -.1), (-.6, 0, -.7), OPEN), (.62,)]); c['dig'] = .04; c['lay'] = 0.; return t, c, l
 
 
 def dash_back():
@@ -242,7 +352,7 @@ def dash_side(m):
 
 
 # ---------------------------------------------------------------- guard, hits
-BL = dict(pos=(-.015, .045, -.165), hips=(5, -30, 3), spine=(13, 14, -4), look=(7, 0, 0)); BLX = (-.17, -.47, 1.46); BLR = frame_((-.72, -.06, .69), (.42, -.86, .28)); BLZ = (.0, -.50); BLA = dict(Left=(v3(.165, -.265, 0), 6.), Right=(v3(-.195, .265, 0), -50.))
+BL = dict(pos=(-.015, .045, -.165), hips=(5, -30, 3), spine=(13, 14, -4), look=(7, 0, 0)); BLX = (-.17, -.49, 1.46); BLR = frame_((-.78, .16, .60), (.42, -.86, .28)); BLZ = (.0, -.50); BLA = dict(Left=(v3(.165, -.265, 0), 6.), Right=(v3(-.195, .265, 0), -50.))
 
 
 def guard_feet(t, back=None):
@@ -265,7 +375,7 @@ def block_hit():
 
 
 def block_end():
-    T = .35; t = ts(T); c = base(t, **{k: [(0, BL[k]), (.10, tuple(np.asarray(BL[k]) * .7 + np.asarray(DEF[k]) * .3)), (.27, tuple(np.asarray(DEF[k]) * 1.03 - .03 * np.asarray(BL[k]))), (T, None)] for k in BL}); wp(t, c, [(0, BLX, BLR), (.12, (-.24, -.28, 1.46), frame_((-.38, .34, .86), (.34, -.74, .56))), (.28, None, None), (T, None, None)], [(0, 0), (.12, 0), (.30, 1), (T, 1)]); c['right'] = rh(t, [(0, BLZ[0]), (.05, BLZ[0]), (.27, CARRY_H), (T, CARRY_H)]); c['left'] = dict(lh(t, [(0, (.18, -.36, 1.06), (-.3, -.75, .1), (-.6, .3, -.3), FIST), (.12, (.25, -.34, 1.06), (.0, -.8, -.4), (-.7, .3, -.3), REL), (T,)]), grip=keys(t, [(0, 1), (.03, 1), (.11, 0), (T, 0)]), z=BLZ[1])
+    T = .35; t = ts(T); c = base(t, **{k: [(0, BL[k]), (.10, tuple(np.asarray(BL[k]) * .7 + np.asarray(DEF[k]) * .3)), (.27, tuple(np.asarray(DEF[k]) * 1.03 - .03 * np.asarray(BL[k]))), (T, None)] for k in BL}); wp(t, c, [(0, BLX, BLR), (.12, (-.24, -.28, 1.46), frame_((-.38, .34, .86), (.34, -.74, .56))), (.28, None, None), (T, None, None)], [(0, 0), (.12, 0), (.30, 1), (T, 1)]); c['right'] = rh(t, [(0, BLZ[0]), (.05, BLZ[0]), (.27, CARRY_H), (T, CARRY_H)]); c['left'] = dict(lh(t, [(0, (.18, -.36, 1.06), (-.3, -.75, .1), (-.6, .3, -.3), FIST), (.12, (.25, -.34, 1.06), (.0, -.8, -.4), (-.7, .3, -.3), REL), (T,)]), grip=keys(t, [(0, 1), (.02, 1), (.13, 0), (T, 0)]), z=BLZ[1])
     ft = guard_feet(t, 1); ft.step('Left', .07, .19, ankle=ST_L, yaw=YL, lift=.03, off=12, land=-3); ft.step('Right', .17, .30, ankle=ST_R, yaw=YR, lift=.03, off=14, land=4); c['feet'] = ft.out(); c.ft = ft; return t, c, False
 
 
@@ -302,10 +412,19 @@ def onchain(H, u):
     return H, frame_(u, np.broadcast_to(v3(0, 0, -1.), u.shape))
 
 
+LIP = .052; WHIRL0 = nrm(v3(.13, .22, .96)); HUB = v3(.25, -.265, 1.985)                      # the fist stays in front of the head and to its left, there the arm can lead the circle without wringing
+
+
+def lasso(H, ph, a=24.):
+    """fist of the whirl: the chain runs out of its upper end at H and turns freely there. the fist only leans towards the chain, its axis draws a cone; the forearm never twists along with the scythe.
+    returns the tool for the fist and the way from the middle of the fist to H"""
+    g = nrm(WHIRL0 + radial(ph) * np.tan(np.radians(a))); return (H - g * LIP, frame_(g, np.broadcast_to(v3(0, -1., 0), g.shape))), g * LIP
+
+
 SPIN0 = -30.; SPIN_L = .78
 
 
-def hub(ph, z=2.03): a = np.radians(ph + 70.); return v3(.13, -.05, z) + np.stack([.055 * np.sin(a), -.055 * np.cos(a), .012 * np.sin(a)], 1)
+def hub(ph): a = np.radians(ph + 70.); return HUB + np.stack([.055 * np.sin(a), -.055 * np.cos(a), .012 * np.sin(a)], 1)
 
 
 def spin_body(t, ph): a = np.radians(ph + 180.); return np.stack([.022 * np.sin(a), -.022 * np.cos(a), 0 * a], 1), np.stack([-2.6 * np.cos(a), 0 * a, 2.6 * np.sin(a)], 1)
@@ -317,7 +436,7 @@ SPB = dict(pos=v3(-.01, .02, -.07), hips=v3(1, -12, 1), spine=v3(-3, 4, -8), loo
 def spin():
     """whirls the scythe overhead on its chain, the arm leads the circle, the body leans against the pull"""
     T = 1.; t = tm(T); ph = SPIN0 + 720. * t; H = hub(ph); X, R_, u = orbit(ph, H, np.full(len(t), SPIN_L), 1.5 + 3.5 * np.sin(np.radians(ph + 40)), 5.); dp, dr = spin_body(t, ph); c = base(t); c['pos'] = SPB['pos'] + dp; c['hips'] = SPB['hips'] + dr * .6; c['spine'] = SPB['spine'] + dr; c['look'] = np.tile(SPB['look'], (len(t), 1)) + dr * .3; c['fly'] = (X, R_, np.ones(len(t))); c['fit'] = 0; c['carry'] = 0.; c['wx'] = X; c['wr'] = R_; c['wc'] = 0.
-    c['right'] = dict(grip=0., at=SPR['at'] - dp * .8, fd=SPR['fd'], pl=SPR['pl'], curl=(14., 18., 22., 26.)); c['left'] = dict(grip=1., tool=onchain(H, u), oblique=48., pole=PH_R, clav=v3(0, 0, -6)); c['master'] = 'None'; c['chain'] = np.linalg.norm(X - R_[..., 2] * ARM - H, axis=1) + .02; c['chain_from'] = 1.; c['feet'] = {k: dict(at=v[0], yaw=v[1]) for k, v in SPF.items()}; c['wind'] = np.stack([1.2 * np.cos(np.radians(ph)), 1.2 * np.sin(np.radians(ph)), .4 + 0 * t], 1); return t, c, True
+    c['right'] = dict(grip=0., at=SPR['at'] - dp * .8, fd=SPR['fd'], pl=SPR['pl'], curl=(14., 18., 22., 26.)); tool, c['chain_lip'] = lasso(H, ph); c['left'] = dict(grip=1., tool=tool, oblique=48., pole=PH_R, clav=v3(0, 0, -6)); c['master'] = 'None'; c['chain'] = np.linalg.norm(X - R_[..., 2] * ARM - H, axis=1) + .02; c['chain_from'] = 1.; c['feet'] = {k: dict(at=v[0], yaw=v[1]) for k, v in SPF.items()}; c['wind'] = np.stack([1.2 * np.cos(np.radians(ph)), 1.2 * np.sin(np.radians(ph)), .4 + 0 * t], 1); return t, c, True
 
 
 SPF = dict(Left=(v3(.170, -.170, 0), 8.), Right=(v3(-.190, .200, 0), -44.))
@@ -325,21 +444,21 @@ SPF = dict(Left=(v3(.170, -.170, 0), 8.), Right=(v3(-.190, .200, 0), -44.))
 
 def spin_start():
     """lets the scythe slide off the shoulder, throws it round at the end of the chain and brings it up to speed"""
-    T = 1.2; t = ts(T); ph = keys(t, [(0, -170), (.26, -152), (.40, -100), (.56, 18), (.76, 200), (.94, 402), (1.10, 618), (1.17, 668.4), (T, 690)]); ph = np.where(t > 1.10, 690 + 720 * (t - T), ph); k = smooth(.36, .46, t); H = keys(t, [(0, (.26, -.30, 1.10)), (.28, (.12, -.50, 1.30)), (.46, (.10, -.46, 1.50)), (.70, (.14, -.16, 1.93)), (.92, tuple(hub(np.array([402.]))[0])), (T, (.13, -.05, 2.03))]); g = smooth(.85, 1.1, t)[:, None]; H = H * (1 - g) + hub(ph) * g; L = keys(t, [(0, .50), (.36, .52), (.60, .70), (.90, SPIN_L), (T, SPIN_L)]); e = keys(t, [(0, -4), (.4, -10), (.7, -3), (1., 0), (T, 0)]) + (1.5 + 3.5 * np.sin(np.radians(ph + 40))) * smooth(.7, 1.1, t); X, R_, u = orbit(ph, H, L, e, keys(t, [(0, 0), (.4, 0), (.6, 12), (1., 5), (T, 5)]))
+    T = 1.2; t = ts(T); ph = keys(t, [(0, -170), (.26, -152), (.40, -100), (.56, 18), (.76, 200), (.94, 402), (1.10, 618), (1.17, 668.4), (T, 690)]); ph = np.where(t > 1.10, 690 + 720 * (t - T), ph); k = smooth(.36, .46, t); H = keys(t, [(0, (.26, -.30, 1.10)), (.28, (.12, -.50, 1.30)), (.46, (.10, -.46, 1.50)), (.70, (.20, -.33, 1.87)), (.92, tuple(hub(np.array([402.]))[0])), (T, tuple(HUB))]); g = smooth(.85, 1.1, t)[:, None]; H = H * (1 - g) + hub(ph) * g; L = keys(t, [(0, .50), (.36, .52), (.60, .70), (.90, SPIN_L), (T, SPIN_L)]); e = keys(t, [(0, -4), (.4, -10), (.7, -3), (1., 0), (T, 0)]) + (1.5 + 3.5 * np.sin(np.radians(ph + 40))) * smooth(.7, 1.1, t); X, R_, u = orbit(ph, H, L, e, keys(t, [(0, 0), (.4, 0), (.6, 12), (1., 5), (T, 5)]))
     dp, dr = spin_body(t, ph); q = smooth(.6, 1.1, t)[:, None]; c = base(t, pos=[(0, None), (.22, (-.055, .08, -.12)), (.44, (.02, -.05, -.13)), (.75, (-.01, .02, -.08)), (T, tuple(SPB['pos']))], hips=[(0, None), (.24, (-1, -46, 4)), (.46, (6, 8, -2)), (.70, (3, -4, 0)), (T, tuple(SPB['hips']))], spine=[(0, None), (.26, (-2, -34, -6)), (.47, (9, 22, 5)), (.72, (0, 8, -6)), (T, tuple(SPB['spine']))], look=[(0, None), (.3, (3, -6, 0)), (T, tuple(SPB['look']))]); c['pos'] = c['pos'] + dp * q; c['hips'] = c['hips'] + dr * .6 * q; c['spine'] = c['spine'] + dr * q; c['look'] = c['look'] + dr * .3 * q
     c['wc'] = 1.; wp(t, c, [(0, None, None), (.10, (-.24, -.22, 1.54), frame_((-.12, .80, .58), (-.45, -.55, .70))), (.25, (-.42, -.32, 1.40), frame_((-.12, .94, .24), (-.80, -.25, .55))), (.34, (-.46, -.26, 1.36), frame_((-.80, .58, -.02), (-.58, -.80, .0))), (.42, (-.44, -.46, 1.30), frame_((-.99, .05, -.12), (-.05, -.99, .0))), (T, (-.44, -.46, 1.30), frame_((-.6, -.8, -.12), (.8, -.6, .0)))], [(0, 1), (.03, 1), (.15, 0), (T, 0)]); c['fly'] = (X, R_, k)
-    gr = keys(t, [(0, 1), (.37, 1), (.44, 0), (T, 0)]); c['right'] = dict(rh(t, [(0, CARRY_H), (.06, CARRY_H), (.24, -.30), (T, -.30)]), grip=gr, at=keys(t, [(0, (-.45, -.40, 1.30)), (.40, (-.45, -.45, 1.30)), (.52, (-.22, -.58, 1.30)), (.72, (-.42, -.30, 1.16)), (T, tuple(SPR['at']))]) - dp * .8 * q, fd=keys(t, [(0, (-.5, -.8, -.1)), (.45, (-.4, -.9, -.1)), (T, tuple(SPR['fd']))]), pl=SPR['pl'], curl=keys(t, [(0, FIST), (.40, (40, 44, 48, 50)), (.48, OPEN), (T, (14., 18., 22., 26.))]))
-    lg = keys(t, [(0, 0), (.10, 0), (.30, 1), (T, 1)]); c['left'] = dict(lh(t, [(0,), (.25, (.20, -.42, 1.30), (-.2, -.9, .2), (-.5, 0, -.8), REL), (T, (.13, -.2, 1.9), (-.2, -.3, .9), (-.5, -.3, 0), FIST)]), grip=lg, tool=onchain(H, u), oblique=48., pole=np.stack([keys(t, [(0, 0), (.5, .2), (T, PH_R[0])]), .15 * smooth(.4, 1, t), .1 * smooth(.4, 1, t)], 1), clav=np.stack([0 * t, 0 * t, -6 * smooth(.4, .9, t)], 1)); c['chain'] = np.maximum(keys(t, [(0, 1.22), (.3, .8), (.42, .6), (T, .5)]), (np.linalg.norm(X - R_[..., 2] * ARM - H, axis=1) + .02) * smooth(.30, .42, t)); c['chain_from'] = lg; c['solid'] = keys(t, [(0, 1), (.34, 1), (.42, 0), (T, 0)])
+    gr = keys(t, [(0, 1), (.37, 1), (.44, 0), (T, 0)]); c['right'] = dict(rh(t, [(0, CARRY_H), (.06, CARRY_H), (.24, -.30), (T, -.30)]), grip=gr, release=.17, at=keys(t, [(0, (-.45, -.40, 1.30)), (.40, (-.40, -.44, 1.26)), (.54, (-.26, -.52, 1.27)), (.74, (-.42, -.30, 1.16)), (T, tuple(SPR['at']))]) - dp * .8 * q, fd=keys(t, [(0, (-.5, -.8, -.1)), (.45, (-.4, -.9, -.1)), (T, tuple(SPR['fd']))]), pl=keys(t, [(0, (.9, -.2, -.1)), (.40, (.9, -.2, -.1)), (.62, (.75, 0, -.7)), (.95, tuple(SPR['pl'])), (T, tuple(SPR['pl']))]), curl=keys(t, [(0, FIST), (.40, (40, 44, 48, 50)), (.48, OPEN), (T, (14., 18., 22., 26.))]))
+    tool, c['chain_lip'] = lasso(H, ph); lg = keys(t, [(0, 0), (.10, 0), (.30, 1), (T, 1)]); c['left'] = dict(lh(t, [(0,), (.25, (.20, -.42, 1.30), (-.2, -.9, .2), (-.5, 0, -.8), REL), (T, (.25, -.27, 1.9), (-.2, -.3, .9), (-.5, -.3, 0), FIST)]), grip=lg, tool=tool, oblique=48., pole=np.stack([keys(t, [(0, 0), (.5, .2), (T, PH_R[0])]), .15 * smooth(.4, 1, t), .1 * smooth(.4, 1, t)], 1), clav=np.stack([0 * t, 0 * t, -6 * smooth(.4, .9, t)], 1)); c['chain'] = np.maximum(keys(t, [(0, 1.22), (.3, .8), (.42, .6), (T, .5)]), (np.linalg.norm(X - R_[..., 2] * ARM - H, axis=1) + .02) * smooth(.30, .42, t)); c['chain_from'] = lg; c['solid'] = keys(t, [(0, 1), (.34, 1), (.42, 0), (T, 0)])
     ft = Feet(PN, t, dict(Left=(ST_L, YL), Right=(ST_R, YR))); ft.step('Left', .26, .42, ankle=SPF['Left'][0], yaw=8, lift=.05); ft.pivot('Right', .32, .48, -26, 14); ft.step('Right', .56, .72, ankle=SPF['Right'][0], yaw=-44, lift=.04, land=6, off=18); c['feet'] = ft.out(); c.ft = ft; return t, c, False
 
 
 def spin_end():
     """pulls the chain in, catches the shaft at his right side and lets it swing on to the shoulder"""
-    T = 1.15; t = ts(T); ph = SPIN0 + 720 * t; tc = .50; k0 = 262.; ph = np.where(t < .10, ph, keys(t, [(0, -30), (.10, 42), (.20, 112), (.34, 194), (tc, k0), (.62, 292), (T, 300)])); H = keys(t, [(0, tuple(hub(np.array([SPIN0]))[0])), (.10, (.12, -.09, 2.0)), (.30, (.16, -.30, 1.62)), (tc, (.06, -.42, 1.25)), (T, (.08, -.40, 1.18))]); g = smooth(.12, 0, t)[:, None]; H = H * (1 - g) + hub(ph) * g; L = keys(t, [(0, SPIN_L), (.14, SPIN_L), (.36, .46), (tc, .20), (T, .20)]); e = (1.5 + 3.5 * np.sin(np.radians(ph + 40))) * smooth(.2, 0, t) + keys(t, [(0, 0), (.2, -3), (tc, -8), (T, -8)]); X, R_, u = orbit(ph, H, L, e, keys(t, [(0, 5), (.3, 0), (tc, -4), (T, 0)])); i = int(round(tc * FPS)); dp, dr = spin_body(t, ph); q = smooth(.3, 0, t)[:, None]
+    T = 1.15; t = ts(T); ph = SPIN0 + 720 * t; tc = .50; k0 = 262.; ph = np.where(t < .10, ph, keys(t, [(0, -30), (.10, 42), (.20, 112), (.34, 194), (tc, k0), (.62, 292), (T, 300)])); H = keys(t, [(0, tuple(hub(np.array([SPIN0]))[0])), (.10, (.24, -.28, 1.94)), (.30, (.19, -.36, 1.62)), (tc, (.06, -.42, 1.25)), (T, (.08, -.40, 1.18))]); g = smooth(.12, 0, t)[:, None]; H = H * (1 - g) + hub(ph) * g; L = keys(t, [(0, SPIN_L), (.14, SPIN_L), (.36, .46), (tc, .20), (T, .20)]); e = (1.5 + 3.5 * np.sin(np.radians(ph + 40))) * smooth(.2, 0, t) + keys(t, [(0, 0), (.2, -3), (tc, -8), (T, -8)]); X, R_, u = orbit(ph, H, L, e, keys(t, [(0, 5), (.3, 0), (tc, -4), (T, 0)])); i = int(round(tc * FPS)); dp, dr = spin_body(t, ph); q = smooth(.3, 0, t)[:, None]
     c = base(t, pos=[(0, tuple(SPB['pos'])), (.30, (-.01, .03, -.10)), (.52, (-.04, .06, -.14)), (.72, (-.05, .05, -.11)), (.98, (-.025, .02, -.055)), (T, None)], hips=[(0, tuple(SPB['hips'])), (.30, (2, -4, 0)), (.52, (3, -27, 3)), (.70, (0, -40, 4)), (.98, (1, -26, 3)), (T, None)], spine=[(0, tuple(SPB['spine'])), (.30, (4, 10, 0)), (.52, (6, -14, -5)), (.72, (0, -26, -7)), (.98, (3, 6, -5)), (T, None)], look=[(0, tuple(SPB['look'])), (.40, (3, -22, 0)), (.60, (3, -16, 0)), (.85, (3, 0, 2)), (T, None)]); c['pos'] = c['pos'] + dp * q; c['hips'] = c['hips'] + dr * .6 * q; c['spine'] = c['spine'] + dr * q; c['look'] = c['look'] + dr * .3 * q
     wp(t, c, [(0, False, R_[i]), (tc, False, R_[i]), (.64, False, frame_((-.66, .74, .08), (-.60, -.60, .50))), (.80, False, frame_((-.30, .78, .55), (.10, -.62, .78))), (1.02, False, None), (T, False, None)], [(0, 0), (.72, 0), (1.02, 1), (T, 1)]); c['wx'] = keys(t, [(0, tuple(X[i])), (tc, tuple(X[i])), (.60, (-.72, .36, 1.24)), (.80, (-.42, .20, 1.44)), (T, (-.22, .15, 1.50))]); c['wc'] = 0.; c['fly'] = (X, R_, smooth(tc + .08, tc, t)); c['solid'] = smooth(.5, .62, t)
     c['right'] = dict(rh(t, [(0, -.74), (tc + .02, -.74), (.70, -.46), (.92, CARRY_H), (T, CARRY_H)]), grip=keys(t, [(0, 0), (.40, 0), (tc + .01, 1), (T, 1)]), at=keys(t, [(0, tuple(SPR['at'])), (.30, (-.40, -.30, 1.28)), (tc, (-.42, -.36, 1.30)), (T, (-.4, -.3, 1.2))]), fd=keys(t, [(0, tuple(SPR['fd'])), (.35, (-.7, -.6, .1)), (T, (-.6, -.7, .1))]), pl=keys(t, [(0, tuple(SPR['pl'])), (.4, (.5, -.6, .3)), (T, (.5, -.6, .3))]), curl=keys(t, [(0, (14., 18., 22., 26.)), (.3, OPEN), (.42, OPEN), (T, FIST)]))
-    lg = keys(t, [(0, 1), (.52, 1), (.66, 0), (T, 0)]); c['left'] = dict(lh(t, [(0, (.13, -.3, 1.5), (-.2, -.9, .2), (-.5, 0, -.8), FIST), (.60, (.24, -.34, 1.12), (-.1, -.8, -.4), (-.7, 0, -.5), REL), (.98,), (T,)]), grip=lg, tool=onchain(H, u), oblique=48., pole=np.stack([keys(t, [(0, PH_R[0]), (.5, .1), (T, 0)]), .15 * smooth(.5, 0, t), .1 * smooth(.5, 0, t)], 1), clav=np.stack([0 * t, 0 * t, -6 * smooth(.3, 0, t)], 1)); r = X - R_[..., 2] * ARM; c['chain'] = np.maximum(keys(t, [(0, .5), (tc, .6), (.8, 1.1), (T, 1.22)]), (np.linalg.norm(r - H, axis=1) + .02) * smooth(tc + .05, tc, t)); c['chain_from'] = lg
+    tool, c['chain_lip'] = lasso(H, ph); lg = keys(t, [(0, 1), (.52, 1), (.66, 0), (T, 0)]); c['left'] = dict(lh(t, [(0, (.13, -.3, 1.5), (-.2, -.9, .2), (-.5, 0, -.8), FIST), (.60, (.24, -.34, 1.12), (-.1, -.8, -.4), (-.7, 0, -.5), REL), (.98,), (T,)]), grip=lg, tool=tool, oblique=48., pole=np.stack([keys(t, [(0, PH_R[0]), (.5, .1), (T, 0)]), .15 * smooth(.5, 0, t), .1 * smooth(.5, 0, t)], 1), clav=np.stack([0 * t, 0 * t, -6 * smooth(.3, 0, t)], 1)); r = X - R_[..., 2] * ARM; c['chain'] = np.maximum(keys(t, [(0, .5), (tc, .6), (.8, 1.1), (T, 1.22)]), (np.linalg.norm(r - H, axis=1) + .02) * smooth(tc + .05, tc, t)); c['chain_from'] = lg
     ft = Feet(PN, t, dict(Left=(SPF['Left'][0], 8.), Right=(SPF['Right'][0], -44.))); ft.step('Left', .70, .84, ankle=ST_L, yaw=YL, lift=.03); ft.step('Right', .86, 1.0, ankle=ST_R, yaw=YR, lift=.03, land=4, off=14); ft.heel('Left', (.40, 0), (.55, 10), (.68, 6)); c['feet'] = ft.out(); c.ft = ft; return t, c, False
 
 
@@ -357,9 +476,9 @@ def away():
 def throw():
     """draws the scythe far back over the shoulder and hurls it: it turns over once, the chain runs out of the sleeve, the blade bites, the chain snaps tight"""
     T = 1.2; t = ts(T); tr_, hit_ = .46, .80; c = base(t, pos=[(0, None), (.16, (-.045, .09, -.09)), (.32, (-.060, .135, -.135)), (.42, (.0, -.06, -.150)), (.52, (.03, -.175, -.190)), (.70, (.02, -.170, -.170)), (.83, (.01, -.215, -.160)), (.98, (-.03, .070, -.195)), (T, tuple(AW['pos']))], hips=[(0, None), (.18, (-4, -46, 4)), (.32, (-7, -54, 5)), (.42, (8, -6, 0)), (.54, (16, 12, -3)), (.72, (12, 8, -2)), (.84, (13, 6, -2)), (.99, (-6, -26, 3)), (T, tuple(AW['hips']))], spine=[(0, None), (.20, (-14, -30, -6)), (.33, (-21, -36, -8)), (.44, (12, 14, 2)), (.55, (26, 30, 5)), (.72, (18, 22, 4)), (.84, (20, 20, 4)), (.99, (-9, 0, -3)), (T, tuple(AW['spine']))], look=[(0, None), (.3, (-4, 0, 0)), (.55, (6, 0, 0)), (T, tuple(AW['look']))])
-    wp(t, c, [(0, False, None), (.13, False, frame_((-.16, .84, .52), (-.30, -.45, .84))), (.31, False, frame_((-.20, .97, .12), (-.12, -.14, .98))), (.36, False, frame_((-.16, .80, .58), (-.08, -.58, .80))), (.41, False, frame_((-.08, .10, .99), (0, -1, .10))), (tr_, False, frame_((0, -.74, .67), (0, -.67, -.74))), (.52, False, frame_((0, -.99, .10), (0, -.1, -.99))), (.62, False, frame_((.02, -.99, -.12), (0, .12, -.99))), (hit_, False, HOOK_R), (T, False, HOOK_R)], [(0, 1), (.03, 1), (.18, 0), (T, 0)]); q = np.exp(-np.maximum(t - hit_, 0) * 16) * (t > hit_); c['wr'] = rot((1., 0, 0), np.radians(5 * np.sin((t - hit_) * 62) * q)) @ c['wr']
-    hold_ = keys(t, [(0, (-.24, .12, 1.52)), (.14, (-.30, .20, 1.66)), (.31, (-.36, .34, 1.72)), (.37, (-.34, .04, 1.96)), (.42, (-.31, -.44, 2.00)), (tr_, (-.27, -.82, 1.80)), (.56, (-.17, -1.80, 1.74)), (.67, (-.03, -2.98, 1.42)), (hit_, tuple(HOOK_X)), (T, tuple(HOOK_X))]); c['wx'] = hold_; c['wc'] = 0.; c['solid'] = keys(t, [(0, 1), (.36, 1), (.42, 0), (T, 0)]); g = keys(t, [(0, 1), (tr_ - .02, 1), (tr_ + .02, 0), (T, 0)]); c['dig'] = -.2; c['fit'] = c['stick'] = smooth(tr_ + .015, tr_ - .02, t)
-    c['right'] = dict(rh(t, [(0, CARRY_H), (.06, CARRY_H), (.24, -.42), (T, -.42)], ((0, (-.15, .1, -.2)), (.3, (-.3, .2, .5)), (.6, (0, 0, 0)))), grip=g, release=.16, at=keys(t, [(0, (-.2, -.45, 1.4)), (tr_, (-.16, -.49, 1.42)), (.56, (-.10, -.46, 1.20)), (.70, (-.08, -.35, 1.09)), (.98, (-.44, .02, 1.12)), (T, tuple(AWR['at']))]), fd=keys(t, [(0, (0, -1, 0)), (.50, (.05, -.95, -.2)), (.68, (.30, -.75, -.6)), (T, tuple(AWR['fd']))]), pl=keys(t, [(0, (.2, 0, -1)), (.6, (.3, .3, -.9)), (T, tuple(AWR['pl']))]), curl=keys(t, [(0, FIST), (tr_, (50, 52, 54, 56)), (.53, OPEN), (.75, REL), (T, (22, 27, 32, 37))]))
+    wp(t, c, [(0, False, None), (.13, False, frame_((-.16, .84, .52), (-.30, -.45, .84))), (.31, False, frame_((-.20, .97, .12), (-.12, -.14, .98))), (.36, False, frame_((-.16, .80, .58), (-.08, -.58, .80))), (.41, False, frame_((-.09, .24, .96), (0, -.97, .24))), (tr_, False, frame_((-.03, -.36, .93), (0, -.93, -.36))), (.54, False, frame_((0, -.96, .28), (0, -.28, -.96))), (.64, False, frame_((.02, -.99, -.12), (0, .12, -.99))), (hit_, False, HOOK_R), (T, False, HOOK_R)], [(0, 1), (.03, 1), (.18, 0), (T, 0)]); q = np.exp(-np.maximum(t - hit_, 0) * 16) * (t > hit_); c['wr'] = rot((1., 0, 0), np.radians(5 * np.sin((t - hit_) * 62) * q)) @ c['wr']
+    hold_ = keys(t, [(0, (-.24, .12, 1.52)), (.14, (-.30, .20, 1.66)), (.31, (-.36, .34, 1.72)), (.37, (-.34, .04, 1.96)), (.42, (-.31, -.38, 2.00)), (tr_, (-.27, -.67, 1.91)), (.56, (-.17, -1.74, 1.82)), (.67, (-.03, -2.98, 1.42)), (hit_, tuple(HOOK_X)), (T, tuple(HOOK_X))]); c['wx'] = hold_; c['wc'] = 0.; c['solid'] = keys(t, [(0, 1), (.36, 1), (.42, 0), (T, 0)]); g = keys(t, [(0, 1), (tr_ - .02, 1), (tr_ + .02, 0), (T, 0)]); c['dig'] = -.2; c['fit'] = c['stick'] = smooth(tr_ + .015, tr_ - .02, t)
+    c['right'] = dict(rh(t, [(0, CARRY_H), (.06, CARRY_H), (.24, -.42), (T, -.42)], ((0, (-.15, .1, -.2)), (.3, (-.3, .2, .5)), (.6, (0, 0, 0)))), grip=g, release=.16, at=keys(t, [(0, (-.2, -.45, 1.4)), (tr_, (-.16, -.49, 1.42)), (.56, (-.10, -.46, 1.20)), (.70, (-.08, -.35, 1.09)), (.98, (-.44, .02, 1.12)), (T, tuple(AWR['at']))]), fd=keys(t, [(0, (0, -1, 0)), (.50, (.05, -.95, -.2)), (.68, (.30, -.75, -.6)), (T, tuple(AWR['fd']))]), pl=keys(t, [(0, (.2, 0, -1)), (.36, (.2, 0, -1)), (tr_, (.98, 0, .15)), (.56, (.90, .15, -.35)), (.72, (.3, .3, -.9)), (T, tuple(AWR['pl']))]), curl=keys(t, [(0, FIST), (tr_, (50, 52, 54, 56)), (.53, OPEN), (.75, REL), (T, (22, 27, 32, 37))]))
     B = ring(c['wx'], c['wr']); H = keys(t, [(0, (.26, -.66, 1.20)), (.44, (.26, -.66, 1.20)), (.60, (.20, -.74, 1.28)), (.80, (.16, -.80, 1.34)), (.86, (.15, -.84, 1.32)), (.99, (.14, -.42, 1.20)), (T, tuple(AWH))]); u = nrm(B - H); lg = smooth(.40, .58, t); c['left'] = dict(lh(t, [(0,), (.20, (.14, -.45, 1.36), (-.1, -.95, .1), (-.4, .2, -.9), OPEN), (.33, (.14, -.48, 1.44), (-.1, -.95, .15), (-.4, .2, -.9), OPEN), (.48, (.28, -.42, 1.24), (.1, -.95, .0), (-.6, .1, -.8), OPEN), (.62, (.20, -.49, 1.40), (.0, -.98, .05), (-.7, .0, -.7), OPEN), (.80, (.17, -.49, 1.40), (.0, -.98, .0), (-.8, .0, -.6), REL)]), grip=lg, tool=onchain(H, u), oblique=50., tight=keys(t, [(0, .55), (.70, .55), (.80, 1), (T, 1)])); d = np.linalg.norm(B - H, axis=1); c['chain_from'] = lg; c['chain'] = np.where(t < .40, 1.3, np.maximum(1.3, d * (1.05 - .046 * smooth(.74, .82, t)))); c['master'] = 'Right'
     ft = Feet(PN, t, dict(Left=(ST_L, YL), Right=(ST_R, YR))); ft.step('Right', .04, .20, ankle=AWF['Right'][0], yaw=-54, lift=.05, off=18, land=12); ft.step('Left', .24, .42, ankle=(.150, -.440, 0), yaw=8, lift=.10); ft.pivot('Right', .34, .48, -20, 24); ft.heel('Right', (.48, 30), (.60, 40), (.84, 38), (.96, 6), (1.02, 0)); ft.tr['Right']['y'] += [(.86, -20), (1.0, -54)]; ft.step('Left', .88, 1.02, ankle=AWF['Left'][0], yaw=6, lift=.04, off=8, land=-10); c['feet'] = ft.out(); c.ft = ft; return t, c, False
 
@@ -367,7 +486,7 @@ def throw():
 def catch():
     """tears the scythe out of the ground, it flies back butt first, the right hand takes it out of the air and its weight carries it over on to the shoulder"""
     T = 1.3; t = ts(T); tc = .56; c = base(t, pos=[(0, tuple(AW['pos'])), (.12, (-.02, .02, -.170)), (.26, (.03, .15, -.190)), (.40, (.03, .14, -.150)), (.54, (-.01, -.06, -.110)), (.66, (-.04, .11, -.170)), (.90, (-.035, .06, -.090)), (1.12, (-.022, .02, -.052)), (T, None)], hips=[(0, tuple(AW['hips'])), (.12, (4, -30, 3)), (.27, (-6, 14, -4)), (.40, (-2, 14, -3)), (.55, (6, -12, 0)), (.68, (-6, -42, 5)), (.92, (-1, -34, 4)), (T, None)], spine=[(0, tuple(AW['spine'])), (.12, (8, -4, 0)), (.28, (-12, 32, 5)), (.41, (-6, 24, 4)), (.55, (8, 6, 0)), (.68, (-14, -26, -6)), (.92, (-4, -4, -6)), (T, None)], look=[(0, tuple(AW['look'])), (.38, (-6, 0, 0)), (.56, (-4, -4, 0)), (.80, (-2, -6, 0)), (T, None)])
-    wp(t, c, [(0, False, HOOK_R), (.20, False, HOOK_R), (.29, False, frame_((-.02, -.97, .10), (0, -.10, -.99))), (.42, False, frame_((-.05, -.96, .26), (-.10, -.25, -.96))), (tc, False, frame_((-.06, -.97, .22), (-.10, -.22, -.97))), (.66, False, frame_((-.22, -.62, .75), (.10, -.76, -.62))), (.77, False, frame_((-.32, .16, .93), (.35, -.90, .25))), (.88, False, frame_((-.26, .66, .70), (.40, -.62, .68))), (1.06, False, None), (T, False, None)], [(0, 0), (.78, 0), (1.06, 1), (T, 1)]); c['wx'] = keys(t, [(0, tuple(HOOK_X)), (.20, tuple(HOOK_X)), (.29, (-.03, -3.62, 1.12)), (.42, (-.16, -2.15, 1.62)), (tc, (-.36, -1.12, 1.60)), (.66, (-.36, -.62, 1.62)), (.77, (-.40, -.20, 1.62)), (.90, (-.32, .06, 1.62)), (T, (-.22, .15, 1.52))]); c['wc'] = 0.; c['dig'] = -.2; c['solid'] = smooth(.60, .72, t); c['fit'] = c['stick'] = smooth(tc - .01, tc + .02, t)
+    wp(t, c, [(0, False, HOOK_R), (.20, False, HOOK_R), (.29, False, frame_((-.02, -.97, .10), (0, -.10, -.99))), (.42, False, frame_((-.05, -.94, .34), (-.10, -.33, -.94))), (tc, False, frame_((-.13, -.58, .80), (-.10, -.80, -.58))), (.66, False, frame_((-.26, -.20, .94), (.10, -.97, -.18))), (.77, False, frame_((-.32, .25, .91), (.35, -.86, .36))), (.88, False, frame_((-.26, .66, .70), (.40, -.62, .68))), (1.06, False, None), (T, False, None)], [(0, 0), (.78, 0), (1.06, 1), (T, 1)]); c['wx'] = keys(t, [(0, tuple(HOOK_X)), (.20, tuple(HOOK_X)), (.29, (-.03, -3.62, 1.12)), (.42, (-.16, -2.15, 1.62)), (tc, (-.395, -.925, 1.89)), (.66, (-.38, -.41, 1.715)), (.77, (-.40, -.155, 1.61)), (.90, (-.32, .06, 1.62)), (T, (-.22, .15, 1.52))]); c['wc'] = 0.; c['dig'] = -.2; c['solid'] = smooth(.60, .72, t); c['fit'] = c['stick'] = smooth(tc - .01, tc + .02, t)
     c['right'] = dict(rh(t, [(0, -.50), (.72, -.50), (.92, CARRY_H), (T, CARRY_H)], ((0, (0, 0, 0)), (.7, (-.3, .1, .1)), (T, (-.15, .1, -.2)))), grip=smooth(tc - .07, tc, t), at=keys(t, [(0, tuple(AWR['at'])), (.26, (-.46, .14, 1.12)), (.42, (-.34, -.40, 1.44)), (tc, (-.30, -.56, 1.52)), (T, (-.3, -.5, 1.5))]), fd=keys(t, [(0, tuple(AWR['fd'])), (.24, (-.45, -.25, -.85)), (.32, (-.35, -.80, -.25)), (.42, (-.1, -.95, .3)), (T, (-.1, -.95, .3))]), pl=keys(t, [(0, tuple(AWR['pl'])), (.40, (.75, -.1, .1)), (T, (.75, -.1, .1))]), curl=keys(t, [(0, (22, 27, 32, 37)), (.38, OPEN), (.50, OPEN), (tc + .02, FIST), (T, FIST)]))
     B = ring(c['wx'], c['wr']); H = keys(t, [(0, tuple(AWH)), (.12, (.14, -.66, 1.27)), (.27, (.34, -.10, 1.10)), (.42, (.34, -.14, 1.12)), (T, (.34, -.2, 1.05))]); u = nrm(B - H); lg = keys(t, [(0, 1), (.36, 1), (.46, 0), (T, 0)]); c['left'] = dict(lh(t, [(0,), (.40, (.36, -.10, 1.10), (-.2, -.85, -.2), (-.8, 0, -.5), FIST), (.62, (.38, -.18, 1.06), (.1, -.7, -.7), (-.8, 0, -.4), REL), (.95,), (T,)]), grip=lg, tool=onchain(H, u), oblique=50.); d = np.linalg.norm(B - H, axis=1); c['chain_from'] = lg; c['chain'] = np.maximum(keys(t, [(0, 1.), (tc, 1.15), (T, 1.22)]), d * (1.004 + .16 * smooth(.26, .40, t)))
     ft = Feet(PN, t, {k: v for k, v in AWF.items()}); ft.heel('Left', (.18, 0), (.28, -8), (.40, 0)); ft.step('Left', .44, .57, ankle=(.150, -.320, 0), yaw=4, lift=.04); ft.step('Right', .82, .96, ankle=ST_R, yaw=YR, lift=.03, off=16, land=6); ft.step('Left', .98, 1.12, ankle=ST_L, yaw=YL, lift=.03, off=10, land=-4); c['feet'] = ft.out(); c.ft = ft; return t, c, False
@@ -377,19 +496,23 @@ def circle():
     """like a hammer thrower: both fists on the chain, two full turns, the scythe mows everything round him; caught in full swing and led out to the left"""
     T = 2.45; t = ts(T); tc = 1.36; ph = keys(t, [(0, -170), (.26, -152), (.40, -100), (.54, 8), (.74, 178), (.94, 368), (1.12, 548), (tc, 640), (1.50, 750), (T, 900)]); i = int(round(tc * FPS)); ps = keys(t, [(0, -24), (.26, -52), (.40, -12), (.54, 18), (.74, 192), (.94, 384), (1.12, 566), (1.30, 690), (1.46, 730), (1.66, 742), (2.0, 706), (T, 696)]); k = smooth(.36, .46, t); lean = keys(t, [(0, 0), (.5, 0), (.7, 1), (1.16, 1), (1.36, 0), (T, 0)])
     c = base(t, spine=[(0, None), (.24, (-2, -34, -6)), (.42, (10, -4, 0)), (.58, (-6, -8, 0)), (1.12, (-12, -8, 0)), (1.32, (4, -22, 0)), (1.46, (10, 4, 4)), (1.62, (12, 34, 8)), (1.80, (8, 24, 5)), (2.12, (2, 8, -5)), (T, None)], look=[(0, None), (.3, (3, -6, 0)), (1.5, (4, 0, 0)), (T, None)], gaze=keys(t, [(0, 1), (.42, 1), (.56, .1), (1.18, .1), (1.36, 1), (T, 1)])); u0 = radial(ph); c['pos'] = keys(t, [(0, tuple(HIP0)), (.24, (-.055, .08, -.13)), (.46, (.0, -.05, -.17)), (1.1, (.0, -.02, -.18)), (1.40, (.0, -.06, -.17)), (1.62, (.02, -.06, -.18)), (2.05, (-.03, .015, -.075)), (T, tuple(HIP0))]) - u0 * (.075 * lean)[:, None]; c['hips'] = np.stack([keys(t, [(0, HROT0[0]), (.3, 0), (.5, 4), (.8, -3), (1.2, -3), (1.5, 6), (2.1, 2), (T, HROT0[0])]), ps, keys(t, [(0, HROT0[2]), (.26, 4), (.5, 0), (1.3, 0), (1.6, -4), (T, HROT0[2])])], 1)
-    ctr = c['pos'] + v3(0, 0, 1.20); H = ctr + radial(ph + 4 * lean) * keys(t, [(0, .40), (.56, .35), (.8, .33), (1.14, .33), (tc, .27), (T, .27)])[:, None] + v3(0, 0, -.08); H = keys(t, [(0, (.26, -.30, 1.10)), (.28, (.12, -.50, 1.28)), (.44, (.02, -.50, 1.22)), (T, (.02, -.50, 1.22))]) * (1 - smooth(.42, .56, t))[:, None] + H * smooth(.42, .56, t)[:, None]; L = keys(t, [(0, .50), (.36, .52), (.60, .85), (.90, 1.18), (1.12, 1.18), (1.26, .62), (tc, .14), (T, .14)]); e = keys(t, [(0, -4), (.40, -9), (.6, -7), (1.1, -6), (tc, -6), (T, -6)]) + 3.5 * np.sin(np.radians(ph - 60)) * lean; X, R_, u = orbit(ph, H, L, e, keys(t, [(0, 0), (.4, 0), (.6, 9), (1.1, 3), (tc, -3), (T, 0)]))
+    ctr = c['pos'] + v3(0, 0, 1.20); H = ctr + radial(ph + 4 * lean) * keys(t, [(0, .38), (.56, .33), (.8, .312), (1.14, .312), (tc, .27), (T, .27)])[:, None] + v3(0, 0, -.08); H = keys(t, [(0, (.26, -.30, 1.10)), (.28, (.12, -.50, 1.28)), (.44, (.02, -.50, 1.22)), (T, (.02, -.50, 1.22))]) * (1 - smooth(.42, .56, t))[:, None] + H * smooth(.42, .56, t)[:, None]; L = keys(t, [(0, .50), (.36, .52), (.60, .85), (.90, 1.18), (1.12, 1.18), (1.26, .62), (tc, .14), (T, .14)]); e = keys(t, [(0, -4), (.40, -9), (.6, -7), (1.1, -6), (tc, -6), (T, -6)]) + 3.5 * np.sin(np.radians(ph - 60)) * lean; X, R_, u = orbit(ph, H, L, e, keys(t, [(0, 0), (.4, 0), (.6, 9), (1.1, 3), (tc, -3), (T, 0)]))
     n = nrm(v3(.12, .05, .99)); s4 = [(a, r) for a, r in swing(n, R_[i][:, 2], None, [(tc, 0), (1.46, 78), (1.56, 142), (1.68, 178), (1.86, 186)])]; wp(t, c, [(0, None, None), (.10, (-.24, -.22, 1.54), frame_((-.12, .80, .58), (-.45, -.55, .70))), (.25, (-.42, -.32, 1.40), frame_((-.12, .94, .24), (-.80, -.25, .55))), (.34, (-.46, -.26, 1.36), frame_((-.80, .58, -.02), (-.58, -.80, .0))), (.42, (-.44, -.46, 1.30), frame_((-.99, .05, -.12), (-.05, -.99, .0))), (.80, (-.44, -.40, 1.16)), (1.33, (-.44, -.40, 1.16)), (tc, (-.43, -.42, 1.165), s4[0][1])] + [(a, False, r) for a, r in s4[1:]] + [(1.41, (-.33, -.49, 1.18)), (1.46, (-.17, -.53, 1.19)), (1.51, (-.03, -.54, 1.18)), (1.57, (.08, -.50, 1.17)), (1.68, (.15, -.44, 1.15)), (1.88, (.15, -.41, 1.17)), (2.03, (.03, -.36, 1.27), frame_((.52, .56, .64), (.42, .30, -.85))), (2.16, (-.11, -.32, 1.38), frame_((.12, .70, .70), (.60, -.60, .52))), (2.36, (-.165, -.27, 1.42), None), (T, (-.165, -.27, 1.42), None)], [(0, 1), (.03, 1), (.15, 0), (2.10, 0), (2.36, 1), (T, 1)]); c['fist'] = (t > tc - .03) * 1.; c['fly'] = (X, R_, k * smooth(tc + .07, tc - .01, t)); c['solid'] = keys(t, [(0, 1), (.34, 1), (.42, 0), (tc, 0), (1.5, 1), (T, 1)])
     c['right'] = dict(rh(t, [(0, CARRY_H), (.06, CARRY_H), (.24, -.36), (.33, -.40), (.44, -.80), (.9, -.80), (1.0, -.76), (tc + .02, -.76), (1.60, -.62), (2.0, -.56), (2.30, CARRY_H), (T, CARRY_H)]), grip=1., tool=None, tight=keys(t, [(0, 1), (1.14, 1), (1.20, .25), (tc - .03, .25), (tc + .02, 1), (T, 1)])); lg = keys(t, [(0, 0), (.10, 0), (.30, 1), (tc - .04, 1), (tc + .06, 0), (1.50, 0), (1.62, 1), (1.94, 1), (2.06, 0), (T, 0)]); on = smooth(.35, .43, t) * smooth(tc - .06, tc - .20, t); bk = (t > 1.45) * 1.; c['stick'] = smooth(tc, tc + .08, t) + smooth(.38, .33, t); c['right']['hold'] = c['stick']
 
     def rtool(S, X_, Rw):
-        a = H + u * .088; z = c['right']['z']; g = X_ + Rw[..., 2] * z[:, None]; j = int(round(tc * FPS)); w = (t > .8) & (t < tc); g[w] = g[j]; R2 = Rw.copy(); R2[w] = Rw[j]; Ra = frame_(u, np.broadcast_to(v3(0, 0, -1.), u.shape)); Rn = R2 @ partial(T_(R2) @ Ra, on); return g * (1 - on)[:, None] + a * on[:, None] - Rn[..., 2] * z[:, None], Rn
+        a = H + u * .088; z = c['right']['z']; g = X_ + Rw[..., 2] * z[:, None]; j = int(round(tc * FPS)); w = (t > .8) & (t < j / FPS); h = .030 * (1 - np.exp((t[w] - j / FPS) / .030)); g[w] = g[j] - (g[j + 1] - g[j]) * FPS * h[:, None]; R2 = Rw.copy(); R2[w] = Rw[j] @ rexp(-rlog(T_(Rw[j]) @ Rw[j + 1])[None] * FPS * h[:, None]);                    # the palm waits where the shaft will come by and goes along with it before it closes
+        Ra = frame_(u, np.broadcast_to(v3(0, 0, -1.), u.shape)); Rn = R2 @ partial(T_(R2) @ Ra, on); return g * (1 - on)[:, None] + a * on[:, None] - Rn[..., 2] * z[:, None], Rn
 
     c['left_z'] = keys(t, [(0, -.86), (tc, -.86), (1.45, -.34), (1.7, -.34), (2.0, -.28), (T, -.28)])
 
-    def ltool(S, X_, Rw): z = c['left_z']; a, r = onchain(H, u); Rn = r @ partial(T_(r) @ Rw, bk); return a * (1 - bk)[:, None] + (X_ + Rw[..., 2] * z[:, None]) * bk[:, None] - Rn[..., 2] * z[:, None], Rn
+    up = .0 + 1.5 * smooth(.26, .38, t) * smooth(.66, .52, t); gu = nrm(u + np.stack([0 * up, 0 * up, up], 1)); lp = LIP * smooth(0, .8, up)[:, None] * gu; c['chain_lip'] = lp
+
+    def ltool(S, X_, Rw): z = c['left_z']; a, r = onchain(H - lp, gu); Rn = r @ partial(T_(r) @ Rw, bk); return a * (1 - bk)[:, None] + (X_ + Rw[..., 2] * z[:, None]) * bk[:, None] - Rn[..., 2] * z[:, None], Rn
     c['right']['tool'] = rtool; c['right']['oblique'] = 45.; c['left'] = dict(lh(t, [(0,), (.25, (.20, -.42, 1.30), (-.2, -.9, .2), (-.5, 0, -.8), REL), (tc, (.06, -.50, 1.18), (-.2, -.9, .1), (-.5, .2, -.8), REL), (1.47, (.38, -.40, 1.12), (.35, -.85, .1), (-.4, .1, .8), OPEN), (1.58, (.42, -.40, 1.10), (.2, -.95, .1), (-.3, .2, .9), OPEN), (2.0, (.40, -.34, 1.20), (.1, -.8, -.4), (-.7, .1, .2), REL), (2.34, None, None, None, None), (T,)]), grip=lg, tool=ltool, oblique=45., hold=bk * lg, z=c['left_z']); c['chain'] = np.maximum(keys(t, [(0, 1.22), (.3, .8), (.42, .6), (1.3, .6), (1.6, 1.3), (T, 1.25)]), (np.linalg.norm(ring(X, R_) - H, axis=1) + .02) * smooth(.30, .42, t) * smooth(tc + .06, tc, t)); c['chain_from'] = lg * smooth(tc + .10, tc, t)
     WL, WR = v3(.150, -.300, 0), v3(-.190, .300, 0); ft = Feet(PN, t, dict(Left=(ST_L, YL), Right=(ST_R, YR))); ft.step('Left', .24, .40, ankle=WL, yaw=8, lift=.05); ft.pivot('Right', .32, .48, -20, 16)
-    for j, (a, b, m) in enumerate(((.52, .94, .73), (.94, 1.34, 1.13))): y = 360 * j; ft.pivot('Left', a, m, y + 135, 14); ft.step('Right', a - .02, m, ankle=(.02, -.235, 0), yaw=y + 172, lift=.10, land=12); ft.pivot('Right', m + .02, b - .01, y + 318, 14); ft.step('Left', m + .02, b, ankle=WL, yaw=y + 368, lift=.10, land=8); ft.step('Right', b + .01, b + (.10 if j == 0 else .16), ankle=(-.12, .12, 0) if j == 0 else WR, yaw=y + 340 if j == 0 else y + 326, lift=.05, land=12)
+    for j, (a, b, m) in enumerate(((.52, .94, .73), (.94, 1.34, 1.13))): y = 360 * j; ft.pivot('Left', a, m, y + 135, 14); ft.step('Right', a - .02, m, ankle=(.02, -.235, 0), yaw=y + 172, lift=.10, land=12); ft.pivot('Right', m + .02, b - .01, y + 318, 14); ft.step('Left', m + .02, b, ankle=WL, yaw=y + 368, lift=.10, land=8)
+    ft.step('Right', 1.35, 1.50, ankle=WR, yaw=360 + 326, lift=.05, land=12)
     ft.step('Left', 1.98, 2.14, ankle=ST_L, yaw=720 + YL, lift=.03, off=12, land=-4); ft.step('Right', 2.14, 2.30, ankle=ST_R, yaw=720 + YR, lift=.03, off=14, land=5); c['feet'] = ft.out(); c.ft = ft; return t, c, False
 
 
@@ -427,10 +550,10 @@ def ritual_activate():
     c = rbase(t); c['pos'] = K((0, HIP0), (.24, (-.045, .06, -.12)), (.42, (.0, -.02, -.185)), (1.30, (.0, -.02, -.185)), (1.52, (-.005, -.01, -.09)), (1.68, (-.01, -.015, .000)), (1.76, (-.01, -.02, -.04)), (hit_, (-.015, -.045, -.16)), (1.94, (-.015, -.05, -.205)), (2.10, (-.015, -.03, -.16)), (2.38, (-.01, .02, -.030)), (2.62, (-.01, .01, -.016)), (T, RI['pos'])); c['hips'] = np.stack([K((0, HROT0[0]), (.24, 3), (.45, 8), (1.3, 7), (1.68, -4), (hit_, 9), (1.95, 12), (2.38, -6), (T, RI['hips'][0])), ps - sy, K((0, HROT0[2]), (.3, 4), (.6, -3), (1.3, -3), (1.7, 0), (T, RI['hips'][2]))], 1)
     c['spine'] = np.stack([K((0, SP0[0]), (.24, 2), (.45, 14), (1.3, 13), (1.68, -13), (hit_, 20), (1.94, 27), (2.12, 14), (2.38, -21), (2.60, -18), (T, RI['spine'][0])), sy, K((0, SP0[2]), (.3, -6), (.6, 4), (1.3, 4), (1.7, 0), (T, RI['spine'][2]))], 1); c['look'] = K((0, LOOK0), (.3, (8, -4, 0)), (.5, (14, 0, 0)), (1.3, (10, 0, 0)), (1.66, (-10, 0, 0)), (hit_, (14, 0, 0)), (1.96, (26, 0, 0)), (2.14, (8, 0, -2)), (2.40, (-33, 0, 2)), (2.62, (-27, 2, 4)), (T, RI['look'])); c['gaze'] = K((0, 1), (.40, 1), (.52, .1), (1.24, .1), (1.48, 1), (T, 1))
     fw = radial(ps); wd = radial(ps - 80., -9.); bd = nrm(v3(0, 0, -.66) + radial(ps - 170.) * .75); R1 = frame_(wd, bd); X1 = c['pos'] * (1, 1, 0) + fw * .345 + wd * .43; X1[:, 2] = gz(R1) + .30 * smooth(.42, .30, t) + .5 * smooth(1.36, 1.5, t); k = smooth(.22, .40, t) * smooth(1.60, 1.40, t); i0, i1 = [int(round(a * FPS)) for a in (.40, 1.40)]
-    q = [(0, RI0), (.12, frame_((-.12, .80, .58), (-.45, -.55, .70))), (.26, frame_((-.72, .62, .30), (-.40, -.50, -.60))), (.40, R1[i0]), (1.40, R1[i1]), (1.54, frame_((-.72, -.12, .68), (-.55, -.45, -.62))), (1.68, frame_((-.10, .06, 1.), (-.62, -.78, 0))), (hit_, RIR), (T, RIR)]; c['wr'] = qkeys(t, q); c['wx'] = K((0, (-.20, .02, 1.50)), (.12, (-.28, -.10, 1.46)), (.26, (-.52, .10, 1.24)), (.40, X1[i0]), (1.40, X1[i1]), (1.54, (-.50, -.56, 1.24)), (1.68, (-.41, -.30, 1.42)), (hit_, RIX), (T, RIX)); c['fly'] = (X1, R1, k)
+    q = [(0, RI0), (.12, frame_((-.12, .80, .58), (-.45, -.55, .70))), (.26, frame_((-.72, .62, .30), (-.40, -.50, -.60))), (.40, R1[i0]), (1.40, R1[i1]), (1.54, frame_((-.72, -.12, .68), (-.55, -.45, -.62))), (1.68, frame_((-.10, .06, 1.), (-.62, -.78, 0))), (hit_, RIR), (T, RIR)]; c['wr'] = qkeys(t, q); c['wx'] = K((0, (-.20, .02, 1.50)), (.12, (-.29, .07, 1.47)), (.26, (-.52, .11, 1.24)), (.40, X1[i0]), (1.40, X1[i1]), (1.54, (-.50, -.56, 1.24)), (1.68, (-.41, -.30, 1.42)), (hit_, RIX), (T, RIX)); c['fly'] = (X1, R1, k)
     s_ = (np.sin((t - hit_) * 80) * np.exp(-np.maximum(t - hit_, 0) * 11) * (t > hit_))[:, None]; c['wr'] = rot((1., 0, 0), np.radians(1.8 * s_[:, 0])) @ c['wr']; c['carry'] = K((0, 1), (.03, 1), (.16, 0), (T, 0))
     c['right'] = dict(z=K((0, CARRY_H), (.05, CARRY_H), (.26, -.24), (1.36, -.24), (1.62, .06), (1.9, .08), (2.3, RIZ), (T, RIZ)), grip=1., pole=K((0, (-.15, .1, -.2)), (1.5, (-.15, .1, -.2)), (2., RIP_), (T, RIP_))); c['left'] = dict(lr(t, [(0, HANGL, FDL, PLL, REL), (.20, (.26, -.32, 1.16), (-.4, -.8, -.1), (-.5, .2, -.8), OPEN), (1.46, (.22, -.36, 1.14), (.0, -.95, .0), (-.6, .0, -.7), REL), (1.66, (.37, -.22, 1.60), (.1, -.45, .88), (-.75, -.5, -.2), FIST), (1.74, (.36, -.30, 1.52), (.05, -.75, .6), (-.8, -.2, -.3), FIST), (1.84, (.35, -.32, 1.10), (.05, -.90, -.40), (-.9, .1, .1), FIST), (1.96, (.36, -.28, 1.08), (.1, -.85, -.45), (-.9, .1, .1), FIST), (2.12, (.48, -.26, 1.02), (.6, -.6, -.5), (.1, -.75, .5), (8, 11, 15, 19)), (2.38, (.62, -.03, 1.24), (.88, -.30, .20), (.1, -.62, .75), OPEN), (2.62, (.56, -.20, 1.34), (.62, -.66, .36), (.0, -.3, .95), (5, 8, 12, 16)), (T,)]), grip=K((0, 0), (.16, 0), (.34, 1), (1.36, 1), (1.47, 0), (T, 0)), z=K((0, -.62), (T, -.62))); c['master'] = 'None'
-    c['chain'] = K((0, 1.22), (.4, 1.3), (1.4, 1.5), (hit_, 1.7), (T, 1.95)); c['wind'] = np.stack([z, z, K((0, 0), (hit_ - .02, 0), (hit_ + .10, 6.5), (2.35, 5.4), (T, .9))], 1)
+    c['chain'] = K((0, 1.22), (.08, 1.18), (.36, .86), (1.36, .90), (1.62, 1.62), (hit_, 1.7), (T, 1.95)); c['wind'] = np.stack([z, z, K((0, 0), (hit_ - .02, 0), (hit_ + .10, 6.5), (2.35, 5.4), (T, .9))], 1)
     WL = v3(.150, -.300, 0); ft = Feet(PN, t, dict(Left=(ST_L, YL), Right=(ST_R, YR))); ft.step('Left', .20, .36, ankle=WL, yaw=8, lift=.05); ft.pivot('Right', .28, .46, -20, 16); ft.pivot('Left', .46, .92, 135, 14); ft.step('Right', .44, .92, ankle=(.02, -.235, 0), yaw=172, lift=.09, land=12); ft.pivot('Right', .94, 1.36, 318, 14); ft.step('Left', .94, 1.36, ankle=(.135, -.200, 0), yaw=368, lift=.09, land=8); ft.step('Right', 1.38, 1.54, ankle=(-.150, .130, 0), yaw=324, lift=.05, land=12); ft.heel('Left', (1.52, 0), (1.66, 22), (1.76, 20), (hit_, 0)); ft.heel('Right', (1.56, 0), (1.66, 22), (1.76, 20), (hit_, 0)); ft.step('Left', 2.46, 2.62, ankle=RIF['Left'][0], yaw=370, lift=.03, off=12, land=-3); ft.step('Right', 2.66, 2.82, ankle=RIF['Right'][0], yaw=326, lift=.03, off=12, land=4); c['feet'] = ft.out(); c.ft = ft; return t, c, False
 
 
@@ -446,9 +569,11 @@ def ritual_tech_1():
 def ritual_tech_2():
     """the judgement: the scythe leaves his hand, whirls above him, both arms come down and it strikes the ground before him; then it returns to the hand"""
     T = 2.8; t = ts(T); K = lambda *a: keys(t, list(a)); hit_ = 1.24; ca = 2.06; up = v3(0, 0, 1.); A0 = np.degrees(np.arctan2(RIBL[0], -RIBL[1]))
-    ph = K((0, 0), (.20, 0), (.50, 60), (.72, 300), (.92, 640), (1.06, 890), (T, 890)); tilt = smooth(.28, .62, t) * 1.; w1 = nrm(RIW * np.cos(np.radians(83 * tilt))[:, None] + radial(ph + A0 - 90) * np.sin(np.radians(83 * tilt))[:, None]); R1 = frame_(w1, radial(ph + A0)); X1 = K((0, RIX), (.15, RIX), (.22, RIX + v3(.01, -.03, .08)), (.46, (-.28, -.46, 2.02)), (.70, (-.04, -.58, 2.52)), (.94, (.0, -.58, 2.70)), (1.05, (.0, -.52, 2.74)), (T, (.0, -.52, 2.74)))
+    # the whirl tips over into the stroke: its axis sinks from straight up to straight left while the scythe keeps turning, so the last half round is the blow itself
+    om = K((0, 0), (.20, 0), (.50, 420), (.72, 1500), (.92, 2200), (1.05, 1500), (1.12, 1450), (hit_, 2500), (T, 2500)) * (t <= hit_); ph = np.concatenate([[0], np.cumsum(.5 * (om[1:] + om[:-1]))]) / FPS; jh = int(round(hit_ * FPS)); pf = 107.44 - A0; pf += 360 * np.round((ph[jh] - pf) / 360); ph = np.where(np.arange(len(t)) < jh, ph * (1 + (pf / ph[jh] - 1) * smooth(.4, 1., t)), pf)
+    tip = smooth(.90, 1.13, t); el = np.radians(83 * smooth(.28, .62, t) + 7 * tip); w1 = nrm(RIW * np.cos(el)[:, None] + radial(ph + A0 - 90) * np.sin(el)[:, None]); R1 = rot((0, 1., 0), np.pi / 2 * tip) @ frame_(w1, radial(ph + A0)); X1 = K((0, RIX), (.15, RIX), (.22, RIX + v3(.01, -.03, .08)), (.46, (-.28, -.46, 2.02)), (.70, (-.04, -.58, 2.52)), (.94, (.0, -.60, 2.72)), (1.05, (.0, -.68, 2.80)), (T, (.0, -.68, 2.80)))
     q2 = frame_((0, -.955, -.30), (0, .30, -.955)); jb = int(round(1.05 * FPS)); Xh = v3(0, -1.72, .0); Xh[2] = -.13 - (WPTS @ q2[2]).min(); up_ = frame_((0, .20, .98), (0, -.98, .20)); c = rbase(t); s_ = np.sin((t - hit_) * 66) * np.exp(-np.maximum(t - hit_, 0) * 12) * (t > hit_)
-    R2 = qkeys(t, [(0, R1[jb]), (1.05, R1[jb]), (1.13, up_), (1.19, frame_((0, -.70, .71), (0, -.71, -.70))), (hit_, q2), (1.62, q2), (1.74, frame_((-.10, -.74, .66), (-.10, -.66, -.74))), (1.90, frame_((-.10, .05, 1), (-.40, -.92, 0))), (ca, RIR), (T, RIR)]); R2 = rot((1., 0, 0), np.radians(2.6 * s_)) @ R2; X2 = K((0, X1[jb]), (1.05, X1[jb]), (1.13, (.0, -.70, 2.72)), (1.19, (.0, -1.22, 1.86)), (hit_, Xh), (1.60, Xh), (1.74, (-.16, -1.20, 1.42)), (1.90, (-.38, -.55, 1.62)), (ca, RIX + v3(0, 0, .20)), (2.18, RIX + v3(0, 0, .16)), (2.27, RIX), (T, RIX)); h = smooth(1.05, 1.10, t); c['wx'] = X1 * (1 - h)[:, None] + X2 * h[:, None]; c['wr'] = R1 @ partial(T_(R1) @ R2, h)
+    R2 = qkeys(t, [(0, q2), (hit_, q2), (1.62, q2), (1.74, frame_((-.10, -.74, .66), (-.10, -.66, -.74))), (1.90, frame_((-.10, .05, 1), (-.40, -.92, 0))), (ca, RIR), (T, RIR)]); R2 = rot((1., 0, 0), np.radians(2.6 * s_)) @ R2; X2 = K((0, X1[jb]), (1.05, X1[jb]), (1.13, (.0, -.78, 2.76)), (1.19, (.0, -1.22, 1.90)), (hit_, Xh), (1.60, Xh), (1.74, (-.16, -1.20, 1.42)), (1.90, (-.38, -.55, 1.62)), (ca, RIX + v3(0, 0, .20)), (2.18, RIX + v3(0, 0, .16)), (2.27, RIX), (T, RIX)); h = smooth(1.05, 1.10, t); c['wx'] = X1 * (1 - h)[:, None] + X2 * h[:, None]; c['wr'] = np.where((np.arange(len(t)) < jh)[:, None, None], R1, R2)
     c['pos'] = K((0, RI['pos']), (.16, (-.01, .0, -.075)), (.44, (-.01, .01, -.010)), (.95, (.0, .012, .012)), (1.08, (.0, .012, .008)), (1.18, (.0, -.05, -.10)), (1.28, (.0, -.09, -.235)), (1.42, (.0, -.09, -.245)), (1.62, (.0, -.07, -.19)), (1.90, (-.01, -.02, -.07)), (ca, (-.01, .0, -.045)), (2.29, (-.015, -.01, -.085)), (2.5, (-.01, .0, -.03)), (T, RI['pos'])); c['hips'] = K((0, RI['hips']), (.44, (-6, -8, 0)), (1.05, (-9, -4, 0)), (1.18, (6, -4, 0)), (1.28, (18, -4, 0)), (1.44, (18, -4, 0)), (1.66, (9, -8, 0)), (ca, (0, -16, 1)), (2.3, (2, -15, 1)), (T, RI['hips'])); c['spine'] = K((0, RI['spine']), (.18, (4, 5, -2)), (.46, (-14, 4, 0)), (1.05, (-22, 0, 0)), (1.18, (10, 0, 0)), (1.28, (30, 0, 0)), (1.44, (30, 0, 0)), (1.66, (13, -4, 0)), (ca, (-3, -2, -2)), (2.3, (4, 4, -2)), (T, RI['spine'])); c['look'] = K((0, RI['look']), (.2, (0, 0, 0)), (.46, (-26, 0, 0)), (1.05, (-30, 0, 0)), (1.20, (0, 0, 0)), (1.30, (12, 0, 0)), (1.6, (6, 0, 0)), (ca, (-2, -8, 0)), (T, RI['look']))
     cu = t * 0; ci = lambda a: np.stack([.055 * np.cos(np.radians(ph + a)), .045 * np.sin(np.radians(ph + a)), 0 * t], 1) * (smooth(.4, .6, t) * smooth(1.06, .94, t))[:, None]; D_ = (30., 34., 38., 44.)
     c['right'] = dict(lr(t, [(0,), (.20, (-.36, -.34, 1.34), (-.2, -.9, .3), (0, .1, 1), OPEN), (.46, (-.44, -.24, 1.62), (-.35, -.55, .72), (.1, .3, .95), OPEN), (.92, (-.40, -.20, 1.74), (-.30, -.42, .85), (.1, .3, .95), D_), (1.06, (-.29, -.20, 1.88), (-.1, -.25, .95), (.2, -.9, .2), FIST), (1.18, (-.28, -.42, 1.54), (-.05, -.95, .1), (.2, 0, -1), FIST), (1.27, (-.33, -.36, 1.10), (-.15, -.80, -.55), (.1, .3, -.9), (62, 66, 70, 72)), (1.46, (-.34, -.36, 1.10), (-.15, -.80, -.55), (.1, .3, -.9), OPEN), (1.70, (-.46, -.36, 1.42), (-.35, -.90, .25), (.25, -.3, .9), OPEN), (1.94, (-.44, -.28, 1.36), (-.35, -.90, .1), (.85, -.2, .2), OPEN), (ca, (-.42, -.26, 1.34), (-.4, -.85, 0), (.85, -.2, .1), FIST), (T,)], -1), z=K((0, RIZ), (.3, RIZ), (.6, .02), (1.7, .02), (T, RIZ)), grip=K((0, 1), (.13, 1), (.21, 0), (ca - .09, 0), (ca, 1), (T, 1)), pole=RIP_)
@@ -491,7 +616,9 @@ def death():
     ft = Feet(PN, t, dict(Left=(ST_L, YL), Right=(ST_R, YR))); o = lambda x, y, yaw, sd: v3(x, y, 0); ft.step('Right', .05, .19, ankle=(-.150, .345, 0), yaw=-26, lift=.05, off=16, land=20); ft.step('Left', .24, .46, ankle=(.140, .345, 0), yaw=8, lift=.07, off=30, land=34); f = ft.out()
     for sd, m, a0, y0 in (('Left', 1, .345, 8.), ('Right', -1, .345, -26.)):
         q = f[sd]; k = smooth(.50, .88, t); y1 = K((0, 0), (.50, 0), (.88, 1), (T, 1)); q['yaw'] = q['yaw'] * (1 - k) + k * m * 7.; e = K((0, a0), (.50, a0), (.90, .365), (1.60, .365), (1.96, .650), (2.04, .655), (T, .655)); q['at'] = np.stack([q['at'][:, 0] * (1 - k) + k * m * .135, np.where(t < .50, q['at'][:, 1], e), q['at'][:, 2] + .085 * np.sin(np.pi * np.clip((t - 1.62) / .42, 0, 1)) + .036 * smooth(1.62, 1.95, t)], 1); q['pitch'] = np.where(t < .5, q['pitch'], K((.5, 34 if m > 0 else 12), (.72, 60), (.90, 74), (1.62, 74), (1.98, 0), (T, 0))); q['tip'] = K((0, 0), (1.62, 0), (2.0, 137), (T, 139)); q['toe'] = K((0, 0), (1.62, 0), (1.98, 0), (T, 0)); q['knee'] = K((0, 0), (T, 0)); q['low'] = K((0, 0), (.55, 0), (.90, 30), (1.60, 35), (1.90, 20), (2.04, 90), (T, 90))
-    c['feet'] = f; c['chest'] = v3(0, 0, 0); return t, c, False
+    c['feet'] = f; c['chest'] = v3(0, 0, 0); c['kneel'] = True
+    c['drape'] = dict(grip=.25, still=K((0, 0), (1.95, 0), (2.15, 3), (2.5, 9), (T, 12)), rise=K((0, 0), (1.95, 0), (2.10, 14), (T, 30)), loose=K((0, 1), (1.9, 1), (2.3, 4), (T, 4)), hang=K((0, .55), (1.8, .55), (2.1, .95), (T, .95)))      # fallen cloth and hair lie down and stay
+    c['mane'] = dict(inner=9., limit=(60., 45., 40., 40., 40., 40.), grip=.2, still=K((0, 0), (1.95, 0), (2.10, 2), (2.6, 6), (T, 10)), rise=K((0, 0), (1.95, 0), (2.06, 60), (T, 90))); return t, c, False
 
 
 # ---------------------------------------------------------------- parts of the long combo, and the way home after each of them
@@ -503,14 +630,18 @@ def seq(k, v, F):
     v = np.asarray(v, float); sh = dict(m=(3, 3), c=(4,), v=(3,)).get(KIND.get(k), ()); return v if v.ndim > len(sh) else np.broadcast_to(v, (F,) + sh)
 
 
-def join(a, b, i, n):
+def join(a, b, i, n, flow=0):
     """controls a up to frame i, then b (n frames, b[0] is frame i)"""
     o = Ctl()
     for k in set(a) | set(b):
         if k in ('ft', 'master'): continue
-        if isinstance(a.get(k, b.get(k)), dict): o[k] = join({'grip': 1., **a.get(k, {})} if k == 'right' else a.get(k, {}), {'grip': 1., **b.get(k, {})} if k == 'right' else b.get(k, {}), i, n); continue
+        if isinstance(a.get(k, b.get(k)), dict): o[k] = join({'grip': 1., **a.get(k, {})} if k == 'right' else a.get(k, {}), {'grip': 1., **b.get(k, {})} if k == 'right' else b.get(k, {}), i, n, 0 if k == 'feet' else flow); continue
         if k in ('sp', 'fist'): o[k] = a[k]; continue
-        d = dict(gaze=1., solid=1., dig=.03, stick=1., tight=1., thumb=np.nan, spread=3.); x, y = (d.get(k, 0.) if v is None else v for v in (a.get(k), b.get(k))); o[k] = np.concatenate([seq(k, x, i + 1)[:i], seq(k, y, n)])
+        d = dict(gaze=1., solid=1., dig=.03, stick=1., tight=1., thumb=np.nan, spread=3.); x, y = (d.get(k, 0.) if v is None else v for v in (a.get(k), b.get(k))); y = np.array(seq(k, y, n)); X = seq(k, x, i + 1)[:i]
+        if flow and np.ndim(x) > 0 and len(x) > i + flow:                                             # the strike swings on for a few frames before the arms and the body turn back
+            z = np.asarray(x)[i:i + flow]; u = np.arange(flow) / flow; w = u * u * (3 - 2 * u)
+            if z.dtype.kind == 'f' and z.shape == y[:flow].shape and np.isfinite(z).all() and np.isfinite(y[:flow]).all(): y[:flow] = between_rot(z, y[:flow], w) if z.shape[1:] == (3, 3) else z + (y[:flow] - z) * w.reshape((-1,) + (1,) * (z.ndim - 1))
+        o[k] = np.concatenate([X, y])
     return o
 
 
@@ -519,12 +650,12 @@ WAY = {1: [(.17, (.02, -.36, 1.24), frame_((.52, .56, .64), (.42, .30, -.85))), 
 
 def recover(n):
     """after strike n: the scythe goes home to the shoulder, the feet step back into the stance"""
-    t0, a, _ = combo(); i = int(round(C_END[n - 1] * FPS)); T = REC; t = ts(T); Y = 360. if n == 4 else 0.; g = lambda v: v[i]; q = lambda k, d, sc=1.: keys(t, [(0, g(a[k])), (T - .06, d), (T, d)]); f = a['feet']; hy = HROT0 + v3(0, Y, 0)
-    c = Ctl(fit=1, chain=keys(t, [(0, .86), (.12, .90), (.45, 1.22), (T, 1.22)]), wc=1., dig=.03, gaze=1., slide=.8, fist=1); c['pos'] = keys(t, [(0, g(a['pos'])), (.30, .35 * g(a['pos']) + .65 * HIP0 + v3(0, 0, -.015)), (T - .06, HIP0), (T, HIP0)]); c['hips'] = q('hips', hy); c['spine'] = keys(t, [(0, g(a['spine'])), (.28, .30 * g(a['spine']) + .70 * SP0 + v3(2, 0, -2)), (T - .06, SP0), (T, SP0)]); c['look'] = q('look', LOOK0)
-    wp(t, c, [(0, tuple(g(a['wx'])), g(a['wr']))] + WAY[n] + [(.50, (-.165, -.27, 1.42), None), (T, (-.165, -.27, 1.42), None)], [(0, 0), (.24, 0), (.52, 1), (T, 1)]); c['wr'] = wkeys(t, [(0, g(a['wr']))] + [(k[0], k[2]) for k in WAY[n]] + [(.50, RI0), (T, RI0)]); zR, zL = g(a['right']['z']), g(a['left']['z']); c['right'] = rh(t, [(0, zR), (.06, zR), (.42, CARRY_H), (T, CARRY_H)]); c['left'] = dict(lh(t, [(0, (.22, -.34, 1.18), (-.2, -.7, -.5), None, REL), (.16, (.24, -.32, 1.16), (-.1, -.7, -.6), None, REL), (.42, (.31, -.09, 1.01)), (T - .04,), (T,)]), grip=keys(t, [(0, 1), (.10, 1), (.22, 0), (T, 0)]), z=zL)
+    t0, a, _ = combo(); i = int(round(C_END[n - 1] * FPS)); T = REC; t = ts(T); u = np.clip(t / T, 0, 1); q_ = {1: .06, 2: .045, 3: .012, 4: .06}[n]; t = np.minimum(t - q_ * (1 - np.exp(-t / q_)) + q_ * u * u * (3 - 2 * u), T); t[-1] = T; Y = 360. if n == 4 else 0.; g = lambda v: v[i]; q = lambda k, d, sc=1.: keys(t, [(0, g(a[k])), (T - .06, d), (T, d)]); f = a['feet']; hy = HROT0 + v3(0, Y, 0)
+    c = Ctl(fit=1, chain=keys(t, [(0, .58), (.10, .60), (.45, 1.22), (T, 1.22)]), wc=1., dig=.03, gaze=1., slide=.8, fist=1); c['pos'] = keys(t, [(0, g(a['pos'])), (.30, .35 * g(a['pos']) + .65 * HIP0 + v3(0, 0, -.015)), (T - .06, HIP0), (T, HIP0)]); c['hips'] = q('hips', hy); c['spine'] = keys(t, [(0, g(a['spine'])), (.28, .30 * g(a['spine']) + .70 * SP0 + v3(2, 0, -2)), (T - .06, SP0), (T, SP0)]); c['look'] = q('look', LOOK0)
+    wp(t, c, [(0, tuple(g(a['wx'])), g(a['wr']))] + WAY[n] + [(.50, (-.165, -.27, 1.42), None), (T, (-.165, -.27, 1.42), None)], [(0, 0), (.24, 0), (.52, 1), (T, 1)]); c['wr'] = wkeys(t, [(0, g(a['wr']))] + [(k[0], k[2]) for k in WAY[n]] + [(.50, RI0), (T, RI0)]); zR, zL, gL = g(a['right']['z']), g(a['left']['z']), float(g(a['left']['grip'])); c['right'] = rh(t, [(0, zR), (.06, zR), (.42, CARRY_H), (T, CARRY_H)]); c['left'] = dict(lh(t, [(0, (.22, -.34, 1.18), (-.2, -.7, -.5), None, REL), (.16, (.24, -.32, 1.16), (-.1, -.7, -.6), None, REL), (.42, (.31, -.09, 1.01)), (T - .04,), (T,)]), grip=keys(t, [(0, gL), (.05, gL * gL), (.36 if gL > .99 else .12, 0), (T, 0)]), z=zL)
     at = lambda sd: (f[sd]['at'][i] * (1, 1, 0), float(f[sd]['yaw'][i])); ft = Feet(PN, t, {sd: at(sd) for sd in ('Left', 'Right')})
     for sd, a_, y_, (x0, x1) in (('Left', ST_L, YL + Y, (.08, .24) if n != 1 else (.24, .40)), ('Right', ST_R, YR + Y, (.27, .43) if n != 1 else (.06, .22))): p0 = float(f[sd]['pitch'][i]); ft.tr[sd]['p'] = [(0., p0)]; ft.heel(sd, (max(x0 - .08, .02), p0)); ft.step(sd, x0, x1, ankle=a_, yaw=y_, lift=.045, off=max(18., p0), land=-4 if sd == 'Left' else 5)
-    c['feet'] = ft.out(); c = join(a, c, i, len(t)); c.ft = ft; return ts((i + len(t) - 1) / FPS), c, False, (i, i + len(t) - 1)
+    c['feet'] = ft.out(); c = join(a, c, i, len(t), 8); c.ft = ft; c['lay'] = 1.; return ts((i + len(t) - 1) / FPS), c, False, (i, i + len(t) - 1)
 
 
 class Part:
@@ -547,12 +678,30 @@ MEET = dict(Jump_Start=('Idle', 'Jump_Air'), Land=('Jump_Air', 'Idle'), Dash_For
 SOFT = [i for i, q in enumerate(SK.names) if any(k in q for k in ('Hair', 'Bangs', 'Coat', 'Sash'))]
 
 
-def _solved(name): t, c, loop = CLIPS[name]()[:3]; S = solve(t, c, loop); return S if loop or name not in MEET else meet(S, *[None if k is None else POSES.d.get(k) for k in MEET[name]], slow=SOFT, rope_=CB)
+def hang(c, P, name, i=0):
+    """the chain begins as the clip before leaves it and comes to rest as the next one finds it"""
+    PN.goal = []
+    if P is None: return
+    a, b = MEET[name]; PN.goal = [PN.aims(SK, P[x], f, 'Scythe') for x, f in ((a, i), (b, -1)) if x is not None and x in P]
+    if a is not None and P.get(('more', a)) is not None: c['chain0'] = (*P['more', a], i)
+    if b is not None and P.get(('more', b)) is not None: c['chain1'] = P['more', b][1]
+    c['ends'] = (P.get(a) if i == 0 else None, P.get(b))
+
+
+# how hard the legs push the coat, found clip by clip with pushfit.py (how much of the cloth ends up in the legs, how evenly it moves)
+BEND = (130., 60., 40., 34.)                                                                           # for knees raised high
+COATSET = {**{k: dict(push=.03) for k in ('Run', 'Jump_Start', 'Dash_Forward', 'Block_End', 'Ritual_Activate')}, 'Land': dict(limit=BEND), 'Death': dict(floor=.045), 'Dash_Left': dict(push=.03, limit=BEND), 'Dash_Right': dict(push=.03, limit=(130., 80., 60., 50.)), **{k: dict(push=.04) for k in ('Dash_Back', 'Combo_4_Recover', 'Scythe_Spin_End', 'Circle_Attack')}, **{k: dict(push=.03, its=6) for k in ('Hit', 'Hit_Heavy', 'Combo_Full', 'Combo_2_Recover', 'Scythe_Throw', 'Ritual_Tech_2', 'Ritual_End')}}
+
+
+ASIDE = dict(Combo_Full=2, Combo_1_Recover=2)                                                      # the scythe itself passes close to the raised thigh
+
+
+def _solved(name): t, c, loop = CLIPS[name]()[:3]; c['coat'], c['aside'] = COATSET.get(name, {}), ASIDE.get(name, 1); hang(c, POSES.d if name in MEET else None, name); S = solve(t, c, loop); return S if loop or name not in MEET else meet(S, *[None if k is None else POSES.d.get(k) for k in MEET[name]], slow=SOFT, rope_=CB)
 
 
 # for the demo video and the documents: speed over the ground, moment the feet leave it, change of the form, size of the shadow map
 SPEED = dict(Walk=WALK_V, Run=RUN_V); LEAVE = dict(Jump_Start=.22); SWITCH = dict(Ritual_Activate=(1.82, 'R'), Ritual_End=(.30, '')); SHADOW = (2.35, (0, 0, .9))
-POSES = Poses('out/rovan/poses.pkl', ['rovan_anim.py', 'rovan_rig.py', 'rovan_model.py', 'fighter.py', 'cloth.py', 'skel.py'], ['Idle', 'Jump_Air', 'Block_Loop', 'Scythe_Spin', 'Scythe_Away', 'Ritual_Idle'] + [('Combo_Full', x) for x in C_END[:4]], _solved)
+POSES = Poses('out/rovan/poses.pkl', ['rovan_anim.py', 'rovan_rig.py', 'rovan_model.py', 'fighter.py', 'cloth.py', 'skel.py', 'cover.py', 'cover_rovan.npz'], ['Idle', 'Jump_Air', 'Block_Loop', 'Scythe_Spin', 'Scythe_Away', 'Ritual_Idle'] + [('Combo_Full', x) for x in C_END[:4]], _solved, lambda S, f: (S.log_chain[f - 1].copy(), S.log_chain[f].copy()))
 
 
 def bake(name):
@@ -560,7 +709,8 @@ def bake(name):
     if isinstance(q[0], str):                                                                    # a part of a longer clip
         if q[0] not in _CACHE: _CACHE[q[0]] = bake(q[0])
         b = _CACHE[q[0]]; i, j = int(round(q[1] * FPS)), int(round(q[2] * FPS)); S = Part(b['S'], i, j); return dict(name=name, S=S, loop=False, t=S.t, c=b['c'], log={k: v[i:j + 1] for k, v in b['log'].items()})
-    t, c, loop = q[:3]; P = POSES.load() if name in MEET else None; S = solve(t, c, loop); log = dict(PN.log)
+    t, c, loop = q[:3]; c['coat'], c['aside'] = COATSET.get(name, {}), ASIDE.get(name, 1); P = POSES.load() if name in MEET else None; t0 = t; hang(c, P, name, q[3][0] if len(q) > 3 else 0); S = solve(t, c, loop); log = dict(PN.log)
     if len(q) > 3: i, j = q[3]; S = Part(S, i, j); log = {k: v[i:j + 1] for k, v in log.items()}; t = S.t
-    if P is not None: a, b = MEET[name]; meet(S, None if a is None else P[a], None if b is None else P[b], slow=SOFT, rope_=CB); i = IX['Scythe']; S.weapon = (S.X[:, i], S.D[:, i])
+    if P is not None: a, b = MEET[name]; was = grips_of(S); meet(S, None if a is None else P[a], None if b is None else P[b], slow=SOFT, rope_=CB, far=2.); en = (a is not None, b is not None); tuck(S, en, c.get('mend', False), c.get('lay', 1.)); g = np.broadcast_to(np.asarray(c['left'].get('grip', 0.), float), (len(t0),)); nudge(S, en, g if len(g) == S.F else g[q[3][0]:q[3][1] + 1]); relink(S, was, en); i = IX['Scythe']; S.weapon = (S.X[:, i], S.D[:, i])
+    for q in BANGSTOP: fence(S, *q)
     return dict(name=name, S=S, loop=loop, t=t, c=c, log=log)

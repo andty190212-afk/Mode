@@ -52,9 +52,12 @@ def shoulder(s, X, W, sd, m):
     x = X[:, 0] * m; v = ss_(1.512, 1.602, X[:, 2] + .35 * np.clip(x - .155, 0, .1)); q = ss_(LO, HI, x) * v; c = ss_(.045, .148, x) * ss_(1.555, 1.625, X[:, 2]) * .55; k = q * (1 - ss_(0, .55, q)) * .8; W *= (1 - np.maximum(q, c))[:, None]; W[:, s.ix[sd + 'Shoulder']] += np.maximum(c - q, 0) + k; W[:, s.ix[sd + 'UpperArm']] += q - k; return W
 
 
+WRB = (WR_ - .040, WR_ + .014)                                                                      # the wrist bends between these two places, bandage and hand alike
+
+
 def arm_line(s, x, sd, wrist=0.):
     """tube of the arm: clavicle, upper arm, forearm, a little of the hand"""
-    W = np.zeros((len(x), s.n)); a, b, c = ss_(LO, HI, x), ss_(JT['LowerArm'][0] - .050, JT['LowerArm'][0] + .045, x), ss_(WR_ - .038, WR_ + .022, x) * wrist; q = (1 - ss_(0, .55, a)) * .8; ix = s.ix; W[:, ix[sd + 'Shoulder']] = (1 - a) * .55 + a * q; W[:, ix['UpperChest']] = (1 - a) * .45; W[:, ix[sd + 'UpperArm']] = a * (1 - q) * (1 - b); W[:, ix[sd + 'LowerArm']] = a * (1 - q) * b * (1 - c); W[:, ix[sd + 'Hand']] = a * (1 - q) * b * c; return W
+    W = np.zeros((len(x), s.n)); a, b, c = ss_(LO, HI, x), ss_(JT['LowerArm'][0] - .050, JT['LowerArm'][0] + .045, x), ss_(*WRB, x) * wrist; q = (1 - ss_(0, .55, a)) * .8; ix = s.ix; W[:, ix[sd + 'Shoulder']] = (1 - a) * .55 + a * q; W[:, ix['UpperChest']] = (1 - a) * .45; W[:, ix[sd + 'UpperArm']] = a * (1 - q) * (1 - b); W[:, ix[sd + 'LowerArm']] = a * (1 - q) * b * (1 - c); W[:, ix[sd + 'Hand']] = a * (1 - q) * b * c; return W
 
 
 def worn(s, X):
@@ -101,11 +104,11 @@ def weights(s, M):
     for k in ('hood', 'scarf'): W[g(k)] = head_line(s, V[g(k)])
     for k in ('coat', 'mantle', 'vest', 'buttons', 'gem'): W[g(k)] = worn(s, V[g(k)])
     m = g('gem'); W[m] = worn(s, V[m].mean(0)[None]); m = g('glass'); C = np.array([v[0] for v in G.vials()]); i = np.linalg.norm(V[m][:, None] - C[None], axis=2).argmin(1); W[m] = worn(s, C)[i]                                                # glass does not bend
-    W[m[i == VIAL]] = 0; W[m[i == VIAL], ix['Vial']] = 1; m = g('buttons'); c, d = G.vials()[VIAL][:2]; x = V[m] - c; h = x @ d; r = np.linalg.norm(x - h[:, None] * d, axis=1); k = (abs(h) < .062) & (r < .0205); W[m[k]] = 0; W[m[k], ix['Vial']] = 1
+    W[m[i == VIAL]] = 0; W[m[i == VIAL], ix['Vial']] = 1; m = g('buttons'); c, d = G.vials()[VIAL][:2]; x = V[m] - c; h = x @ d; r = np.linalg.norm(x - h[:, None] * d, axis=1); k = (abs(h) < .062) & (r < .0135); W[m[k]] = 0; W[m[k], ix['Vial']] = 1
     m = g('belt'); X = V[m]; w = worn(s, X); d = G.WZ - X[:, 2]; ph = np.degrees(np.arctan2(X[:, 0], -(X[:, 1] - .013))); k = ss_(.022, .034, d)[:, None]; W[m] = w * (1 - k) + skirt(s, ph, np.maximum(d, 0)) * k
-    for sd, S_, q in (('_L', 'Left', 1), ('_R', 'Right', -1)): m = g('sleeve' + sd); W[m] = arm_line(s, V[m, 0] * q, S_); m = g('arm' + sd); W[m] = arm_line(s, V[m, 0] * q, S_, .40); m = g('boot' + sd); W[m] = boot_line(s, V[m], S_)
+    for sd, S_, q in (('_L', 'Left', 1), ('_R', 'Right', -1)): m = g('sleeve' + sd); W[m] = arm_line(s, V[m, 0] * q, S_); m = g('arm' + sd); W[m] = arm_line(s, V[m, 0] * q, S_, 1.); m = g('boot' + sd); W[m] = boot_line(s, V[m], S_)
     P = G.hands_model()[0].compile(); J = human.hand_joints(G.WRI, G.HAND_L)
-    for sd, S_, q in (('_L', 'Left', 1), ('_R', 'Right', -1)): m = g('hand' + sd); W[m] = hand_weights(s, V[m] * (q, 1, 1), J, P, S_, G.WRI, G.HAND_L)
+    for sd, S_, q in (('_L', 'Left', 1), ('_R', 'Right', -1)): m = g('hand' + sd); w = hand_weights(s, V[m] * (q, 1, 1), J, P, S_, G.WRI, G.HAND_L); e = ix[S_ + 'LowerArm']; l = w[:, e].copy(); w[:, e] = 0; o = l > .999; w[o] = 0; w[o, ix[S_ + 'Hand']] = 1; w /= w.sum(1, keepdims=True); k = ss_(*WRB, V[m, 0] * q)[:, None]; w *= k; w[:, e] = 1 - k[:, 0]; W[m] = w
     m = g('trouser'); W[m] = leg_line(s, V[m]); m = g('panels'); a = at('panels'); W[m] = skirt(s, a[:, 4], a[:, 3], a[:, 5].astype(int))
     m = g('quills'); a = at('quills'); az = quill_base()[0][np.round(a[:, 1]).astype(int)]; cen = np.array([q for _, q in MANE])
     for k, (n, _) in enumerate(MANE): hat = np.interp(az, cen, np.eye(len(cen))[k]); w = np.zeros((len(m), s.n)); along(s, w, np.arange(len(m)), [f'Quills{n}_{i}' for i in (1, 2)], a[:, 0], 0.); W[m] += w * hat[:, None]

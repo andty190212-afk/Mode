@@ -1,6 +1,6 @@
 """sculpt -> game mesh -> atlas -> painted textures, for any character module.
 usage: gbuild.py who geo [parts] | mesh parts | uv | tex SIZE [sets] [parts] [mode]"""
-import numpy as np, sys, time, pickle, os, importlib
+import numpy as np, sys, time, pickle, os, importlib, rast
 from PIL import Image
 import topo as tp
 
@@ -56,9 +56,23 @@ def textures(B, size, sets=None, only=None, mode=''):
             if p['atlas'] != A or (only and k not in only): continue
             fn = None; m = B.SPEC[k][0]() if k in B.SPEC else None
             if k in B.OCC: Vo, To = soup(B.OCC[k], -1 if p['mirror'] == 'R' else 1); far = B.FAR.get(k, .2); fn = lambda X, N, Vo=Vo, To=To, far=far: occlusion(Vo, To, X, N, 28, far)
+            if k in getattr(B, 'SPLIT', {}):                                                      # halves of a coat move apart: each is shaded only by itself
+                h_ = p['attr'][p['Tw'][:, 0], B.SPLIT[k]]; ho = p['attr'][p['weld']][p['T'][:, 0], B.SPLIT[k]]; Vr, Tr = soup([x for x in B.OCC[k] if x != k], 1)
+
+                def fn(X, N, tri, p=p, h_=h_, ho=ho, Vr=Vr, Tr=Tr, far=far):
+                    o = np.zeros(len(X))
+                    for v in np.unique(h_): m_ = ho[tri] == v; o[m_] = occlusion(np.concatenate([Vr, p['Vw']]), np.concatenate([Tr, p['Tw'][h_ == v] + len(Vr)]), X[m_], N[m_], 28, far)
+                    return o
+                fn.tri = True
             def pt(X, n, S, k=k, p=p, m=m): S.update(names=m.names if m else None, attr=p.get('attr'), weld=p['weld'], tris=p['T'], part=k); return gp[k](X, n, S)
-            at.part(p['V'], p['T'], p['N'], p['TG'], p['uv'], pt, None if m is None else m.compile(), reach=B.REACH.get(k, .010), occ=fn, e=B.EPS.get(k, .0012), name=k)
-        R = at.finish(max(4, size // 400)); [Image.fromarray(x).save(f'{B.OUT}/{A}{mode}_{q}_{size}.png', compress_level=1) for x, q in zip(R, ('col', 'orm', 'nrm', 'emi'))]; print('set', A + mode, size, round(time.time() - t0, 1), 's', flush=True)
+            at.part(p['V'], p['T'], p['N'], p['TG'], p['uv'], pt, None if m is None else m.compile(), reach=B.REACH.get(k, .010), occ=fn, e=B.EPS.get(k, .0012), name=k, aomin=getattr(B, 'AOMIN', {}).get(k, 0.), smooth=getattr(B, 'SMOOTH', {}).get(k, 0))
+        R = at.finish(max(4, size // 400))
+        if only:                                                                                  # only some parts painted anew: the rest stays as it was
+            oth = np.zeros((size, size), bool)                                                    # the margin of a new piece must not run over its neighbours
+            for k, p in P.items():
+                if p['atlas'] == A and k not in only: tid = np.full((size, size), -1, np.int32); U = np.stack([p['uv'][:, 0] * size, p['uv'][:, 1] * size, np.ones(len(p['uv']))], 1); rast.raster(U, p['T'].astype(np.int32), np.zeros(len(p['T']), np.uint8), size, size, 24, np.zeros((size, size)), tid, np.zeros((size, size), np.float32), np.zeros((size, size), np.float32)); oth |= tid >= 0
+            for i, q in enumerate(('col', 'orm', 'nrm', 'emi')[:len(R)]): R[i] = np.where(((at.done > 0) & ~oth)[..., None], R[i], np.asarray(Image.open(f'{B.OUT}/{A}{mode}_{q}_{size}.png').convert('RGB')))
+        [Image.fromarray(x).save(f'{B.OUT}/{A}{mode}_{q}_{size}.png', compress_level=1) for x, q in zip(R, ('col', 'orm', 'nrm', 'emi'))]; print('set', A + mode, size, round(time.time() - t0, 1), 's', flush=True)
 
 
 if __name__ == '__main__':

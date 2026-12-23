@@ -14,7 +14,8 @@ def mirrored(p): f = np.array([-1., 1, 1]); return p['V'] * f, p['N'] * f, p['TG
 def merge(L):
     o = 0; T, lab, sid = [], [], []
     for i, q in enumerate(L): T.append(q['T'] + o); o += len(q['V']); lab += [q['label']] * len(q['V']); sid.append(np.full(len(q['T']), i))
-    c = lambda k: np.concatenate([q[k] for q in L]); return dict(V=c('V'), N=c('N'), TG=c('TG'), UV=c('UV'), T=np.concatenate(T), label=np.array(lab), piece=np.concatenate(sid), pieces=[(q['label'], q['atlas'], q['mat'], len(q['V'])) for q in L])
+    c = lambda k: np.concatenate([q[k] for q in L]); V, N, T = c('V'), c('N'), np.concatenate(T); f = (np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]) * N[T].sum(1)).sum(1) < 0; T[f] = T[f][:, ::-1]                   # tiny folds left over from the reduction of the mesh: they face outwards too, so nobody sees a pinhole
+    return dict(V=V, N=N, TG=c('TG'), UV=c('UV'), T=T, label=np.array(lab), piece=np.concatenate(sid), pieces=[(q['label'], q['atlas'], q['mat'], len(q['V'])) for q in L])
 
 
 def viewer(M, tex, size, emis=None, toon=None, metal=None, mode=''):

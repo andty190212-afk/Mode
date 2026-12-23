@@ -82,6 +82,19 @@ def along(s, W, m, names, t, base):
     return W
 
 
+def lining(M, W, m, mid, far=.020):
+    """the inner side of a thin cloth moves exactly like the outer side above it, so that it never comes through. m: vertices of the cloth, mid(X): points inside the body, seen from there the outside looks away"""
+    from scipy.spatial import cKDTree
+    X = M['V'][m].astype(float); _, rep, inv = np.unique(np.round(X, 6), axis=0, return_index=True, return_inverse=True); inv = inv.ravel(); P = X[rep]; at = np.full(len(M['V']), -1); at[m] = inv; T = at[M['T']]; T = T[(T >= 0).all(1)]; fn = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]); N = np.zeros_like(P)
+    for k in range(3): np.add.at(N, T[:, k], fn)
+    N = nrm(N + 1e-15); side = (nrm(P - mid(P)) * N).sum(1); out, tr = np.where(side > .05)[0], cKDTree(P); wo = W[m][rep]; wn = wo.copy(); to = cKDTree(P[out]); n = 0
+    for i in np.where(side < -.05)[0]:
+        q = [j for j in tr.query_ball_point(P[i], far) if N[j] @ N[i] < -.6 and (P[i] - P[j]) @ N[i] > .0005 and side[j] > .05]
+        if not q: continue
+        j = q[int(np.argmin([np.linalg.norm(np.cross(P[i] - P[k], N[i])) for k in q]))]; h = (P[i] - P[j]) @ N[i]; d, k = to.query(P[i] - N[i] * h, 5); g = 1 / (d + .0015) ** 2; g = g * (N[out[k]] @ N[j] > .5); w = (wo[out[k]] * (g / g.sum())[:, None]).sum(0) if g.sum() > 0 else wo[j]; b = ss_(far, far * .7, h); wn[i] = wo[i] * (1 - b) + w * b; n += 1
+    W[m] = wn[inv]; print('lining follows the outside:', n, 'of', len(P)); return W
+
+
 def weights(s, M):
     V, lab = M['V'], M['label']; W = np.zeros((len(V), s.n)); ix = s.ix; geo = pickle.load(open('out/rovan/geo.pkl', 'rb')); g = lambda k: np.where(lab == k)[0]; at = lambda k: geo[k]['attr'][geo[k]['weld']]
     m = g('head'); W[m] = head_line(s, V[m], W[m]); m = g('eyes'); l = V[m, 0] > 0; W[m[l], ix['LeftEye']] = 1; W[m[~l], ix['RightEye']] = 1
@@ -96,7 +109,7 @@ def weights(s, M):
         if k == 'collar': w[:] = 0; a = .30 * ss_(1.55, 1.63, X[:, 2]); w[:, ix['UpperChest']] = 1 - a; w[:, ix['Neck']] = a
         if k in ('torso', 'tank', 'coat'): shoulder(s, X, w, 'Left', 1); shoulder(s, X, w, 'Right', -1)
         W[m] = w
-    m = g('sleeve'); W[m] = arm_line(s, V[m, 0], W[m], 'Left', wrist=0); m = g('cuff'); W[m, ix['LeftLowerArm']] = 1; m = g('arm_R'); W[m] = arm_line(s, -V[m, 0], W[m], 'Right', wrist=.35); m = g('guard_R'); a = .45 + .55 * ss_(.17, .31, -V[m, 0]); W[m, ix['RightShoulder']] = 1 - a; W[m, ix['RightUpperArm']] = a
+    m = g('sleeve'); W[m] = arm_line(s, V[m, 0], W[m], 'Left', wrist=0); k = ss_(.262, .208, V[m, 0])[:, None]; w = trunk(s, V[m]); shoulder(s, V[m], w, 'Left', 1); W[m] = W[m] * (1 - k) + w * k; m = g('cuff'); W[m, ix['LeftLowerArm']] = 1; m = g('arm_R'); W[m] = arm_line(s, -V[m, 0], W[m], 'Right', wrist=.35); k = ss_(.262, .208, -V[m, 0])[:, None]; w = trunk(s, V[m]); shoulder(s, V[m], w, 'Right', -1); W[m] = W[m] * (1 - k) + w * k; m = g('guard_R'); a = .45 + .55 * ss_(.17, .31, -V[m, 0]); W[m, ix['RightShoulder']] = 1 - a; W[m, ix['RightUpperArm']] = a
     P = G.hands_model()[0].compile(); J = human.hand_joints(G.WRI, G.HAND_L)
     for sd, S_, q in (('_L', 'Left', 1), ('_R', 'Right', -1)): m = g('hand' + sd); W[m] = hand_weights(s, V[m] * (q, 1, 1), J, P, S_, G.WRI, G.HAND_L); m = g('boot' + sd); W[m] = boot_line(s, V[m], W[m], S_)
     m = g('trouser'); W[m] = leg_line(s, V[m], W[m]); m = g('panels'); a = at('panels'); v, d, ph, pi = a[:, 0], a[:, 3], a[:, 4], a[:, 5]
@@ -109,6 +122,7 @@ def weights(s, M):
     for j in (0, 1): h = a[:, 3] == j; base = ss_(.10, .0, a[h, 0]); W[m[h], ix['Hips']] = base; along(s, W, m[h], [f'Sash{"AB"[j]}_{k + 1}' for k in range(NS[j])], a[h, 0], base)
     for k in A.SCY: W[g(k), ix['Scythe']] = 1
     for i in range(2 * G.NCH): W[g(f'link_{i}'), ix[SCYTHE[i // 2]]] = 1
+    lining(M, W, g('coat'), lambda X: np.stack([0 * X[:, 0], .02 + 0 * X[:, 0], np.minimum(X[:, 2], 1.40)], 1))
     z = np.where(W.sum(1) < .5)[0]
     if len(z): print('no weights:', sorted(set(lab[z])), len(z))
     return four(W)

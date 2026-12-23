@@ -77,7 +77,7 @@ def job(a):
 
 if __name__ == '__main__':
     who, cl = sys.argv[1:3]; CTX = setup(who); an = CTX[0]; L = list(an.CLIPS) if cl == 'all' else cl.split(','); A = getattr(an, 'AUDIT', {}); PROF = A['profile'] if A.get('profile') else torso(CTX[2]['V'], CTX[2]['label'], A.get('trunk', ('skin', 'shirt', 'coat', 'body'))); BANDS = A.get('bands', BANDS); SKULL = A.get('skull', SKULL); E = {}
-    if hasattr(an, 'POSES'): an.POSES.load()
+    if getattr(an, 'POSES', None): an.POSES.load()
     with mp.get_context('fork').Pool(int(sys.argv[3]) if len(sys.argv) > 3 else 4) as p:
         for n, o, a, b, h in p.imap(job, [(who, n) for n in L], chunksize=1): E[n] = (a, b); H = h; print(f'{n:18s}', ' | '.join(o) if o else 'clean', flush=True)
     bad = []

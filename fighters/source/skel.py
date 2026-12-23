@@ -134,7 +134,7 @@ class Solve:
         """children follow after a parent was changed again (keeps local rotations)"""
         pass
 
-    def ik(self, b1, b2, b3, target, pole, hinge, soft=.985, end=None, twist=.5):
+    def ik(self, b1, b2, b3, target, pole, hinge, soft=.985, end=None, twist=.5, unroll=True):
         """two-bone chain: joint of b3 reaches target, middle joint bends towards `pole` (direction, world); hinge: rest axis of the middle joint"""
         b1, b2, b3 = map(self.i, (b1, b2, b3)); sk = self.sk; A, x0 = self.frame(b1); u1 = sk.P[b2] - sk.P[b1]; u2 = sk.P[b3] - sk.P[b2]; l1, l2 = np.linalg.norm(u1), np.linalg.norm(u2); target = np.broadcast_to(np.asarray(target, float), (self.F, 3)); d = target - x0; L = np.linalg.norm(d, axis=1); mx = (l1 + l2)
         k = soft * mx; Lc = np.where(L > k, k + (mx * .9995 - k) * (1 - np.exp(-(L - k) / (mx * .9995 - k))), L); Lc = np.maximum(Lc, abs(l1 - l2) * 1.02 + 1e-4); dn = d / L[:, None]; pole = np.broadcast_to(np.asarray(pole, float), (self.F, 3)); q = pole - dn * (pole * dn).sum(1)[:, None]; q = nrm(q)
@@ -144,7 +144,7 @@ class Solve:
         else:
             end = np.broadcast_to(end, (self.F, 3, 3)); self.D[:, b3] = end
             if twist:                                                                          # part of the wrist's twist runs up the forearm
-                q_ = m2q(T_(self.D[:, b2]) @ end); u = nrm(u2); a = 2 * np.arctan2((q_[:, :3] * u).sum(1), q_[:, 3]); a = np.unwrap((a + np.pi) % (2 * np.pi) - np.pi); self.D[:, b2] = self.D[:, b2] @ rot(u, a * twist)
+                q_ = m2q(T_(self.D[:, b2]) @ end); u = nrm(u2); a = 2 * np.arctan2((q_[:, :3] * u).sum(1), q_[:, 3]); a = (a + np.pi) % (2 * np.pi) - np.pi; a = np.unwrap(a) if unroll else a; self.D[:, b2] = self.D[:, b2] @ rot(u, a * twist)
         self.done[[b1, b2, b3]] = True; return L / mx
 
     def local(self):
@@ -174,13 +174,29 @@ def spring(target, k=60., c=9., x0=None, loop=False, fps=30, sub=6, pre=0, force
     return out
 
 
-def chain(S, bones, k=(70., 45.), c=(8., 6.), limit=40., grav=0., loop=False, wind=None, stiff=0., base=None, fps=30):
-    """springy bone chain: every tail lags behind the pose its parent asks for"""
+def chain(S, bones, k=(70., 45.), c=(8., 6.), limit=40., grav=0., loop=False, wind=None, stiff=0., base=None, fps=30, floor=None, stop=()):
+    """springy bone chain: every tail lags behind the pose its parent asks for. floor: the tails stay above this height. stop: (direction in rest space, how far the unit direction may lean that way), e.g. hair in front of a face"""
     sk = S.sk; F = S.F
     for j, b in enumerate(bones):
         b = S.i(b); A, x = S.frame(b); Q = np.tile(np.eye(3), (F, 1, 1)) if base is None else np.broadcast_to(base[j], (F, 3, 3)); A = A @ Q; u = sk.tail[b] - sk.P[b]; l = np.linalg.norm(u); want = x + mv(A, u); f = np.zeros((F, 3)); f[:, 2] -= grav
         if wind is not None: f = f + wind
-        kk = k[min(j, len(k) - 1)]; cc = c[min(j, len(c) - 1)]; f = f - np.array([0, 0, -grav]) * 0; p = spring(want, kk, cc, loop=loop, force=f, x0=want[0] + f[0] / kk, fps=fps, sub=max(2, round(180 / fps))); d = nrm(p - x); ang = np.arccos(np.clip((d * nrm(want - x)).sum(1), -1, 1)); lim = np.radians(limit); q = lim * np.tanh(ang / lim); R = between(want - x, p - x); R = rexp(rlog(R) * (q / (ang + 1e-9))[:, None]); S.D[:, b] = R @ A; S.X[:, b] = x; S.done[b] = True
+        kk = k[min(j, len(k) - 1)]; cc = c[min(j, len(c) - 1)]; f = f - np.array([0, 0, -grav]) * 0; p = spring(want, kk, cc, loop=loop, force=f, x0=want[0] + f[0] / kk, fps=fps, sub=max(2, round(180 / fps)));
+        if floor is not None:
+            e = nrm(p - x); m = x[:, 2] + e[:, 2] * l < floor; z = np.clip((floor - x[:, 2]) / l, -.99, .99); h = np.linalg.norm(e[:, :2], axis=1) + 1e-9; g = np.concatenate([e[:, :2] * (np.sqrt(1 - z * z) / h)[:, None], z[:, None]], 1); p = np.where(m[:, None], x + g * l, p)
+        if len(stop): e = p - want; r = np.linalg.norm(e, axis=1)[:, None] + 1e-12; p = want + e / r * (.8 * l) * np.tanh(r / (.8 * l))         # a hard blow bends the lock, it never turns it inside out
+        d = nrm(p - x); w0 = nrm(want - x)
+        for n_, li in stop: q = mv(A @ np.swapaxes(Q, 1, 2), np.asarray(n_, float)); e = ((d - w0) * q).sum(1); d = nrm(d + (np.where(e > 0, li * np.tanh(e / li), e) - e)[:, None] * q)
+        ang = np.arccos(np.clip((d * nrm(want - x)).sum(1), -1, 1)); lim = np.radians(limit); q = lim * np.tanh(ang / lim); R = between(want - x, d); R = rexp(rlog(R) * (q / (ang + 1e-9))[:, None]); S.D[:, b] = R @ A; S.X[:, b] = x; S.done[b] = True
+    return S
+
+
+def fence(S, bones, stop, more=.008):
+    """after the ends of a clip were bent to meet its neighbours: the chain may still not lean further than its stops (see chain)"""
+    sk = S.sk; bones = [S.i(b) for b in bones]; L = [T_(S.D[:, sk.par[b]]) @ S.D[:, b] for b in bones]
+    for b, R in zip(bones, L):
+        p = sk.par[b]; u = nrm((sk.tail[b] - sk.P[b])[None])[0]; d0 = mv(R, u); d = d0
+        for n_, li in stop: q = np.asarray(n_, float); e = (d - u) @ q; d = nrm(d + (np.where(e > li, li + more * np.tanh((e - li) / more), e) - e)[:, None] * q)
+        S.X[:, b] = S.X[:, p] + mv(S.D[:, p], sk.P[b] - sk.P[p]); S.D[:, b] = S.D[:, p] @ (between(d0, d) @ R)
     return S
 
 

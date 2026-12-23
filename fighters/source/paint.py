@@ -205,12 +205,38 @@ def _dilate(A, M, it):
     return A, M
 
 
+@njit(parallel=True, fastmath=True, cache=True)
+def _atrous(I, y, x, X, N, O, step, near, c):
+    h = (.0625, .25, .375, .25, .0625); n = I.shape[0]
+    for i in prange(len(y)):
+        s0 = 0.0; s1 = 0.0; s2 = 0.0
+        for dy in range(-2, 3):
+            for dx in range(-2, 3):
+                b = y[i] + dy * step; a = x[i] + dx * step
+                if a < 0 or b < 0 or a >= n or b >= n: continue
+                j = I[b, a]
+                if j < 0: continue
+                d = N[i, 0] * N[j, 0] + N[i, 1] * N[j, 1] + N[i, 2] * N[j, 2]
+                if d < 1 - 9 * c: continue
+                q = (X[i, 0] - X[j, 0]) ** 2 + (X[i, 1] - X[j, 1]) ** 2 + (X[i, 2] - X[j, 2]) ** 2
+                if q > near: continue
+                w = h[dy + 2] * h[dx + 2] * math.exp(-(1 - d) / c); s0 += w * N[j, 0]; s1 += w * N[j, 1]; s2 += w * N[j, 2]
+        l = 1 / (math.sqrt(s0 * s0 + s1 * s1 + s2 * s2) + 1e-20); O[i, 0] = s0 * l; O[i, 1] = s1 * l; O[i, 2] = s2 * l
+
+
+def unfacet(ij, n, X, N, r=.0042, deg=1.7):
+    """a swept shape has a faint facet between any two of its samples, bends of about a degree. this evens them out over r metres and leaves everything steeper alone"""
+    I = np.full((n, n), -1, np.int32); I[ij[:, 0], ij[:, 1]] = np.arange(len(ij)); y, x = ij[:, 0].astype(np.int64), ij[:, 1].astype(np.int64); m = (x + 1 < n); j = np.where(m, I[y, np.minimum(x + 1, n - 1)], -1); m = j >= 0; ts = float(np.median(np.linalg.norm(X[m] - X[j[m]], axis=1))); c = 1 - math.cos(math.radians(deg)); N = N.astype(float).copy(); O = np.empty_like(N); s, v = 1, 0.
+    while v < (r / ts) ** 2 and s <= 64: _atrous(I, y, x, X, N, O, s, (4.5 * s * ts) ** 2, c); N, O = O, N; v += s * s; s *= 2
+    return N
+
+
 class Atlas:
     """one texture set"""
     def __init__(self, size):
         self.n = size; self.col = np.zeros((size, size, 3), np.float32); self.orm = np.zeros((size, size, 3), np.float32); self.nrm = np.zeros((size, size, 3), np.float32); self.nrm[..., 2] = 1; self.mask = np.zeros((size, size), np.uint8); self.emi = None
 
-    def part(self, V, T, N, TG, UV, paint, prog=None, reach=.03, occ=None, e=.002, name='', geo=True):
+    def part(self, V, T, N, TG, UV, paint, prog=None, reach=.03, occ=None, e=.002, name='', geo=True, aomin=0., smooth=0):
         """paint(X, n, S) -> colour (sRGB 0..1), roughness, metal, height in metres. S: dict with ao, crev, lookups"""
         n = self.n; t0 = time.time(); S = np.stack([UV[:, 0] * n, UV[:, 1] * n, np.ones(len(UV))], 1); zb = np.zeros((n, n)); tid = np.full((n, n), -1, np.int32); b0 = np.zeros((n, n), np.float32); b1 = np.zeros((n, n), np.float32)
         rast.raster(S, T.astype(np.int32), np.zeros(len(T), np.uint8), n, n, 24, zb, tid, b0, b1); ij = np.argwhere(tid >= 0); 
@@ -219,9 +245,10 @@ class Atlas:
         X, Ns, Tg = I(V), I(N), I(TG[:, :3]); Ns /= np.linalg.norm(Ns, axis=1)[:, None]; sg = TG[tri[:, 0], 3]; X0 = X
         if prog is not None and geo: X, Nt = snap(prog, X, e=e, m=reach, iters=1); f = (Nt * Ns).sum(1); Nt = np.where((f > .15)[:, None], Nt, Ns); X = np.where((np.linalg.norm(X - X0, axis=1) < reach)[:, None], X, X0)
         else: Nt = Ns
+        if smooth: Nt = unfacet(ij, n, X, Nt, deg=smooth)
         info = dict(ao=None, prog=prog, uv=(ij[:, ::-1] + .5) / n, Ns=Ns, tri=t, w=w, X0=X0, ij=ij)
         if occ is not None:                                                                      # occlusion on a coarser grid, then bilinear
-            q = Coarse(ij, n, max(1, n // 1024)); info['ao'] = 1 - q.up(occ(X[q.first], Nt[q.first]))
+            q = Coarse(ij, n, max(1, n // 1024)); info['ao'] = 1 - q.up(occ(X[q.first], Nt[q.first], t[q.first]) if getattr(occ, 'tri', False) else occ(X[q.first], Nt[q.first])); info['ao'] = aomin + (1 - aomin) * info['ao']
         HALF[0] = Coarse(ij, n, n // 2048) if n > 2048 else None
         t1 = time.time(); r_ = paint(X, Nt, info); c, ro, me, h = r_[:4]; m = len(ij)
         if len(r_) > 4 and r_[4] is not None:                                                    # light of its own
@@ -240,7 +267,7 @@ class Atlas:
         print(f'  {name}: {m / 1e6:.2f}M texels, {t1 - t0:.1f}s + {time.time() - t1:.1f}s', flush=True)
 
     def finish(self, pad=10):
-        A = np.concatenate([self.col, self.orm, self.nrm], 2).astype(np.float64); A, M = _dilate(A, self.mask, pad); bg = self.mask == 0; far = M == 0
+        A = np.concatenate([self.col, self.orm, self.nrm], 2).astype(np.float64); A, M = _dilate(A, self.mask, pad); self.done = M; bg = self.mask == 0; far = M == 0
         mean = A[self.mask > 0].mean(0); A[far] = mean; A[far, 6:9] = (0, 0, 1); q = A[..., 6:9]; q /= np.linalg.norm(q, axis=2)[..., None] + 1e-9
         u8 = lambda x: (np.clip(x, 0, 1) * 255 + .5).astype(np.uint8); R = [u8(A[..., :3]), u8(A[..., 3:6]), u8(q * .5 + .5)]
         if self.emi is not None: E, _ = _dilate(self.emi.astype(np.float64), self.mask, pad); R.append(u8(E))
